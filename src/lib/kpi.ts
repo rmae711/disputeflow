@@ -10,6 +10,13 @@ import {
   winRateForProcessor,
   type WinRateResult,
 } from "./winrate";
+import {
+  reconcile,
+  scoreAgent,
+  inWindowResults,
+  type AccuracyScore,
+  type ProcessorRecord,
+} from "./reconcile";
 
 export interface AgentKpi {
   agent: string;
@@ -163,4 +170,18 @@ export function managerRollup(cases: DisputeCase[], now: Date) {
 
 export function agents(cases: DisputeCase[]): string[] {
   return Array.from(new Set(cases.map((c) => c.agent).filter(Boolean))).sort();
+}
+
+// Accuracy KPI for one agent: reconcile their in-window cases against processor
+// truth, then score. This is the metric that makes a self-reported win rate
+// trustworthy — a high win rate on a low-accuracy book is not a real win rate.
+export function agentAccuracy(
+  cases: DisputeCase[],
+  truth: ProcessorRecord[],
+  agent: string,
+  now: Date,
+): AccuracyScore {
+  const mine = cases.filter((c) => c.agent === agent);
+  const results = inWindowResults(reconcile(mine, truth), now);
+  return scoreAgent(results);
 }

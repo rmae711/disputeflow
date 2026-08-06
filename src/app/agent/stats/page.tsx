@@ -1,5 +1,5 @@
-import { getCases, now } from "@/lib/data";
-import { agentKpi } from "@/lib/kpi";
+import { getCases, getProcessorTruth, now } from "@/lib/data";
+import { agentAccuracy, agentKpi } from "@/lib/kpi";
 import { CURRENT_AGENT } from "@/lib/session";
 import { PageTitle, Pct, StatCard, Section, TargetBadge } from "@/components/ui";
 import { winRateForProcessor } from "@/lib/winrate";
@@ -10,6 +10,7 @@ export default function MyStats() {
   const cases = getCases();
   const ref = now();
   const kpi = agentKpi(cases, CURRENT_AGENT, ref);
+  const accuracy = agentAccuracy(cases, getProcessorTruth(), CURRENT_AGENT, ref);
 
   // Per-processor breakdown for this agent.
   const mine = cases.filter((c) => c.agent === CURRENT_AGENT);
@@ -98,6 +99,50 @@ export default function MyStats() {
             </tbody>
           </table>
         </div>
+      </Section>
+
+      <Section title="Log accuracy (vs. processor truth)">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard
+            label="Accuracy score"
+            value={<Pct value={accuracy.composite} />}
+            sub={`${accuracy.matched} matched / ${accuracy.reported} reported`}
+            tone={
+              accuracy.composite == null
+                ? "default"
+                : accuracy.composite >= 95
+                  ? "good"
+                  : accuracy.composite >= 85
+                    ? "warn"
+                    : "bad"
+            }
+          />
+          <StatCard
+            label="Outcome agreement"
+            value={<Pct value={accuracy.outcomeAgreement} />}
+            tone={
+              accuracy.outcomeAgreement != null &&
+              accuracy.outcomeAgreement >= 95
+                ? "good"
+                : "warn"
+            }
+          />
+          <StatCard
+            label="Existence"
+            value={<Pct value={accuracy.existenceRate} />}
+            sub={`${accuracy.phantom} phantom`}
+            tone={accuracy.phantom > 0 ? "bad" : "good"}
+          />
+          <StatCard
+            label="Field match"
+            value={<Pct value={accuracy.fieldAccuracy} />}
+          />
+        </div>
+        <p className="mt-2 text-xs text-slate-500">
+          Accuracy is what makes your self-reported win rate trustworthy — it
+          confirms the outcomes you logged match what the processor actually
+          decided. Log honestly; the sync checks it.
+        </p>
       </Section>
 
       <Section title="Queue health">

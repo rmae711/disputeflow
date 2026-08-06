@@ -1,13 +1,17 @@
-import { getCases, now } from "@/lib/data";
-import { agentKpi, agents } from "@/lib/kpi";
+import { getCases, getProcessorTruth, now } from "@/lib/data";
+import { agentAccuracy, agentKpi, agents } from "@/lib/kpi";
 import { PageTitle, Pct, Section } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export default function Agents() {
   const cases = getCases();
+  const truth = getProcessorTruth();
   const ref = now();
-  const rows = agents(cases).map((a) => agentKpi(cases, a, ref));
+  const rows = agents(cases).map((a) => ({
+    ...agentKpi(cases, a, ref),
+    accuracy: agentAccuracy(cases, truth, a, ref),
+  }));
 
   return (
     <div>
@@ -27,6 +31,7 @@ export default function Agents() {
                 <th className="px-4 py-2">Submissions</th>
                 <th className="px-4 py-2">On-time</th>
                 <th className="px-4 py-2">Cases/day</th>
+                <th className="px-4 py-2">Accuracy</th>
                 <th className="px-4 py-2">Open</th>
                 <th className="px-4 py-2">Overdue</th>
               </tr>
@@ -51,6 +56,24 @@ export default function Agents() {
                   <td className="px-4 py-2 text-slate-300">
                     {r.casesPerDay == null ? "—" : r.casesPerDay.toFixed(1)}
                   </td>
+                  <td
+                    className={`px-4 py-2 ${
+                      r.accuracy.composite == null
+                        ? "text-slate-500"
+                        : r.accuracy.composite >= 95
+                          ? "text-success"
+                          : r.accuracy.composite >= 85
+                            ? "text-goldbright"
+                            : "text-danger"
+                    }`}
+                  >
+                    <Pct value={r.accuracy.composite} />
+                    {r.accuracy.phantom > 0 ? (
+                      <span className="ml-1 text-[10px] text-danger">
+                        ⚑{r.accuracy.phantom}
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-2 text-slate-300">{r.openCount}</td>
                   <td
                     className={`px-4 py-2 ${
@@ -65,9 +88,12 @@ export default function Agents() {
           </table>
         </div>
         <p className="mt-2 text-xs text-slate-500">
-          Cases/day never stands alone — read it beside win rate. Accuracy (how
-          closely each agent&apos;s log matches processor truth) becomes its own
-          KPI in build phase 2.
+          Cases/day never stands alone — read it beside win rate. Accuracy is how
+          closely each agent&apos;s log matches processor truth (outcome
+          agreement, existence, field match); ⚑ marks phantom cases the processor
+          has no record of. See{" "}
+          <span className="text-gold">Reconciliation</span> for the row-level
+          discrepancies behind these scores.
         </p>
       </Section>
     </div>

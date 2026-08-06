@@ -30,13 +30,30 @@ from them, so the Operations performance strip stops reading 0.
 
 ## Build roadmap
 
-1. ✅ **Agent KPI tab + manager rollup** (this scaffold)
-2. ⬜ **Reconciliation + accuracy KPI** — match agent-logged cases against
-   processor truth (join on customer email, tiebreak on case ref); accuracy
-   becomes its own KPI.
+1. ✅ **Agent KPI tab + manager rollup** (phase 1)
+2. ✅ **Reconciliation + accuracy KPI** (phase 2) — match agent-logged cases
+   against processor truth (join on customer email, tiebreak on case ref).
+   Processor data is authoritative for outcomes; the agent log owns handling
+   metadata. Surfaces outcome flips, phantoms, and coverage gaps; scores each
+   agent's log accuracy — the thing that makes a self-reported win rate
+   trustworthy. See `src/lib/reconcile.ts` and `/manager/reconciliation`.
 3. ⬜ **Response + evidence-PDF generator** — start with INR (most mechanical);
    produce the ≤2,000-char response and a downloadable evidence PDF saved onto
    the case.
+
+### Accuracy KPI (phase 2)
+
+Composite per agent, over in-window reconciled cases:
+
+- **Outcome agreement** (weight 0.55) — logged outcome in the same Win/Loss
+  bucket the processor recorded. The trust-critical, gameable field.
+- **Existence** (0.25) — logged cases the processor actually has a record of;
+  the rest are *phantoms*.
+- **Field match** (0.20) — amount / store / decision-date agreement.
+
+Coverage (processor records the agent never logged) is reported at the
+team/global level on the Reconciliation page — it can't be attributed to one
+agent.
 
 ## Run
 

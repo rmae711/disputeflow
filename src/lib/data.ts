@@ -12,6 +12,7 @@ import type {
   Outcome,
   Processor,
 } from "./types";
+import type { ProcessorRecord } from "./reconcile";
 
 // tiny deterministic LCG so the dataset is stable across renders
 function lcg(seed: number) {
@@ -165,16 +166,92 @@ export function buildCases(now: Date): DisputeCase[] {
   return cases;
 }
 
-// Single in-memory instance for the app. Regenerated per server start.
-let _cache: { cases: DisputeCase[]; day: string } | null = null;
+// Processor truth — what the weekly PayPal/Whop/Shopify sync returns. Derived
+// from the agent-logged cases with deliberate discrepancies so reconciliation
+// has something to catch:
+//   ~7% outcome flips  (agent's outcome disagrees with the processor)
+//   ~4% field drift    (amount / store / decision date off)
+//   ~4% phantoms       (agent logged it, processor has no record → dropped here)
+//   + extra records with no agent log → coverage gaps (missing)
+export function buildProcessorTruth(cases: DisputeCase[]): ProcessorRecord[] {
+  const rand = lcg(773311); // distinct stream from the case generator
+  const truth: ProcessorRecord[] = [];
+  const flip = (o: Outcome): Outcome =>
+    WIN_OUTCOMES.includes(o) ? "Lost" : "Won";
 
-export function getCases(): DisputeCase[] {
+  let extras = 0;
+  for (const c of cases) {
+    // Only decided, non-excluded cases have a processor decision to confirm.
+    if (!c.decisionAt) continue;
+    if (EXCLUDED_OUTCOMES.includes(c.outcome)) continue;
+
+    const roll = rand();
+    if (roll < 0.04) continue; // phantom: no processor record at all
+
+    let outcome = c.outcome;
+    let amount = c.amount;
+    let store = c.store;
+    let decisionAt = c.decisionAt;
+
+    if (roll < 0.11) {
+      outcome = flip(c.outcome); // outcome flip (~7%)
+    } else if (roll < 0.15) {
+      // field drift (~4%)
+      if (rand() > 0.5) amount = c.amount + 5;
+      else decisionAt = iso(new Date(c.decisionAt), -4); // 4 days off
+    }
+
+    truth.push({
+      customerEmail: c.customerEmail,
+      caseRef: c.caseRef,
+      processor: c.processor,
+      outcome,
+      amount,
+      store,
+      decisionAt,
+    });
+
+    // Occasionally the processor shows a dispute the agent never logged.
+    if (rand() < 0.05) {
+      extras++;
+      truth.push({
+        customerEmail: `unlogged${extras}@example.com`,
+        caseRef: `${c.processor.slice(0, 2).toUpperCase()}-X${extras}`,
+        processor: c.processor,
+        outcome: rand() > 0.5 ? "Won" : "Lost",
+        amount: 30 + Math.floor(rand() * 170),
+        store: c.store,
+        decisionAt: c.decisionAt,
+      });
+    }
+  }
+
+  return truth;
+}
+
+// Single in-memory instance for the app. Regenerated per server start.
+let _cache: {
+  cases: DisputeCase[];
+  truth: ProcessorRecord[];
+  day: string;
+} | null = null;
+
+function ensure() {
   const now = new Date();
   const day = now.toISOString().slice(0, 10);
   if (!_cache || _cache.day !== day) {
-    _cache = { cases: buildCases(now), day };
+    const cases = buildCases(now);
+    _cache = { cases, truth: buildProcessorTruth(cases), day };
   }
-  return _cache.cases;
+  return _cache;
+}
+
+export function getCases(): DisputeCase[] {
+  return ensure().cases;
+}
+
+export function getProcessorTruth(): ProcessorRecord[] {
+  return ensure().truth;
 }
 
 export function now(): Date {
