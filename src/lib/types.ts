@@ -32,6 +32,22 @@ export type Outcome =
 
 export type WinBucket = "Win" | "Loss" | "Excluded";
 
+// Evidence attached to an INR (Item Not Received) case. INR is Seller-Protection
+// covered, so the play is proof of delivery — lead with the carrier record, and
+// the buyer's own written confirmation of receipt is the single strongest piece.
+export interface InrEvidence {
+  trackingNumber?: string;
+  carrier?: string; //          e.g. GoFo
+  shippedAt?: string; //        ISO date
+  deliveredAt?: string; //      ISO date — the delivery scan
+  deliveryAddress?: string; //  address on the carrier record
+  addressMatch?: boolean; //    matches the address entered at checkout
+  buyerConfirmation?: {
+    date: string;
+    quote: string; //           buyer's own words confirming receipt (killer proof)
+  };
+}
+
 // A single dispute case = one Case Log row.
 export interface DisputeCase {
   id: string;
@@ -49,4 +65,6 @@ export interface DisputeCase {
   level: DisputeLevel;
   firstNotificationEmail?: boolean; // P
   deadline?: string | null; //       S — typed deadline (Submission Rate)
+  orderDate?: string | null; //      order placed date (for the response body)
+  evidence?: InrEvidence; //         INR evidence (phase 3 generator)
 }

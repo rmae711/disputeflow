@@ -9,6 +9,7 @@ import type {
   CaseType,
   DisputeCase,
   DisputeLevel,
+  InrEvidence,
   Outcome,
   Processor,
 } from "./types";
@@ -85,6 +86,40 @@ export function buildCases(now: Date): DisputeCase[] {
           : rand() > 0.4;
     const submittedDaysAgo =
       decisionDaysAgo != null ? decisionDaysAgo + 1 + Math.floor(rand() * 3) : 2;
+    const orderDaysAgo =
+      (decisionDaysAgo ?? 5) + 10 + Math.floor(rand() * 20);
+
+    // INR cases carry proof-of-delivery evidence, with deliberate gaps so the
+    // phase-3 generator has both complete and incomplete cases to work from.
+    let evidence: InrEvidence | undefined;
+    if (caseType === "INR") {
+      const completeness = rand(); // 0..1
+      const shippedDaysAgo = orderDaysAgo - 2;
+      const deliveredDaysAgo = shippedDaysAgo - (3 + Math.floor(rand() * 5));
+      evidence = {
+        trackingNumber:
+          completeness > 0.15
+            ? `GF${processor.slice(0, 1)}${100000 + n}`
+            : undefined,
+        carrier: completeness > 0.1 ? "GoFo" : undefined,
+        shippedAt: completeness > 0.25 ? iso(now, shippedDaysAgo) : undefined,
+        deliveredAt:
+          completeness > 0.3 ? iso(now, deliveredDaysAgo) : undefined,
+        deliveryAddress:
+          completeness > 0.4
+            ? `${100 + (n % 800)} High Street, ${store.split(" ")[0]} region`
+            : undefined,
+        addressMatch: completeness > 0.5,
+        buyerConfirmation:
+          completeness > 0.7
+            ? {
+                date: iso(now, Math.max(1, deliveredDaysAgo - 2)),
+                quote: "the parcel arrived but I want to return it",
+              }
+            : undefined,
+      };
+    }
+
     cases.push({
       id: `C${String(n).padStart(4, "0")}`,
       customerEmail: `buyer${n}@example.com`,
@@ -103,6 +138,8 @@ export function buildCases(now: Date): DisputeCase[] {
         opts.deadlineDaysAhead == null
           ? null
           : iso(now, -opts.deadlineDaysAhead, 17),
+      orderDate: iso(now, orderDaysAgo),
+      evidence,
     });
   };
 
@@ -252,6 +289,10 @@ export function getCases(): DisputeCase[] {
 
 export function getProcessorTruth(): ProcessorRecord[] {
   return ensure().truth;
+}
+
+export function getCaseById(id: string): DisputeCase | undefined {
+  return ensure().cases.find((c) => c.id === id || c.caseRef === id);
 }
 
 export function now(): Date {

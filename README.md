@@ -37,9 +37,22 @@ from them, so the Operations performance strip stops reading 0.
    metadata. Surfaces outcome flips, phantoms, and coverage gaps; scores each
    agent's log accuracy — the thing that makes a self-reported win rate
    trustworthy. See `src/lib/reconcile.ts` and `/manager/reconciliation`.
-3. ⬜ **Response + evidence-PDF generator** — start with INR (most mechanical);
-   produce the ≤2,000-char response and a downloadable evidence PDF saved onto
-   the case.
+3. ✅ **Response + evidence-PDF generator** (phase 3) — INR first (most
+   mechanical). Generates the ≤2,000-char representment text from the live case
+   record (proof-of-delivery lead, buyer receipt confirmation when present) and
+   a downloadable evidence PDF (`pdf-lib`). Missing fields render as visible
+   gaps (`[TRACKING — MISSING]`); mandatory human-review gate before submit.
+   See `src/lib/generate.ts`, `src/lib/evidencePdf.ts`, `/agent/rebuttals`,
+   `/agent/evidence`, and `GET /api/evidence/[id]`.
+
+### Phase 3 notes
+
+- **INR only for now** — the most mechanical type. Next types to add: INR→INAD
+  claim-switch handling, then Unauthorized (gateway data + Klaviyo email-open
+  timestamps).
+- The generator **never invents evidence** — absent fields become explicit
+  `[FIELD — MISSING]` gaps in both the text and the PDF.
+- Output is a **draft**; the UI disables submit until the agent confirms review.
 
 ### Accuracy KPI (phase 2)
 
