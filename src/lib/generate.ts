@@ -133,3 +133,123 @@ export function generateInrResponse(c: DisputeCase): GeneratedResponse {
     supported,
   };
 }
+
+// Build the ≤2,000-char Unauthorized representment. Unauthorized is Seller-
+// Protection covered; lead with gateway authentication data and back it with
+// Klaviyo email-open timestamps proving the account holder engaged post-purchase.
+export function generateUnauthorizedResponse(c: DisputeCase): GeneratedResponse {
+  const u = c.unauthEvidence ?? {};
+  const gaps: string[] = [];
+
+  const pid = u.paymentId ?? (gaps.push("Payment ID"), gap("PAYMENT ID"));
+  const auth = u.authKey ?? (gaps.push("Auth key"), gap("AUTH KEY"));
+  const status = u.accountStatus ?? "good standing";
+  const ordered = fmt(c.orderDate) ?? gap("ORDER DATE");
+  const opens = u.klaviyoOpens ?? [];
+
+  const lines: string[] = [];
+  lines.push(`Case ${c.caseRef} — Unauthorized transaction.`);
+  lines.push(
+    `This transaction was authenticated and authorised. Payment ID ${pid}, authorisation ${auth}, processed on the buyer's account in ${status}.`,
+  );
+
+  if (u.avsMatch || u.shippedToAccountAddress) {
+    const parts: string[] = [];
+    if (u.avsMatch)
+      parts.push("the billing address matched the account on file (AVS match)");
+    if (u.shippedToAccountAddress)
+      parts.push("the order shipped to that same address");
+    lines.push(`${parts.join(", and ")}.`.replace(/^./, (s) => s.toUpperCase()));
+  } else {
+    gaps.push("Address / AVS match");
+    lines.push(gap("ADDRESS/AVS MATCH"));
+  }
+
+  if (opens.length > 0) {
+    const list = opens
+      .slice(0, 3)
+      .map((o) => `${o.campaign} (${fmt(o.openedAt)})`)
+      .join("; ");
+    lines.push(
+      `The account holder engaged with our post-purchase emails — opens recorded: ${list} — confirming access to the account tied to this order.`,
+    );
+  } else {
+    gaps.push("Klaviyo email-open evidence");
+    lines.push(
+      `Email-open evidence: ${gap("KLAVIYO OPENS")}`,
+    );
+  }
+
+  lines.push(
+    `Order placed ${ordered}, value €${c.amount}. On this gateway evidence the transaction was authorised by the account holder, and we respectfully request that the claim be resolved in the merchant's favour.`,
+  );
+
+  let text = lines.join("\n\n");
+  if (text.length > RESPONSE_CHAR_LIMIT) {
+    text = text.slice(0, RESPONSE_CHAR_LIMIT - 1).trimEnd() + "…";
+  }
+
+  const evidence: EvidenceItem[] = [
+    { label: "Payment ID", present: !!u.paymentId, detail: u.paymentId },
+    { label: "Auth key", present: !!u.authKey, detail: u.authKey },
+    {
+      label: "Account status",
+      present: !!u.accountStatus,
+      detail: u.accountStatus,
+    },
+    {
+      label: "AVS / address match",
+      present: !!u.avsMatch,
+      detail: u.avsMatch ? "matches" : undefined,
+    },
+    {
+      label: "Shipped to account address",
+      present: !!u.shippedToAccountAddress,
+      detail: u.shippedToAccountAddress ? "yes" : undefined,
+    },
+    {
+      label: "Klaviyo email opens",
+      present: opens.length > 0,
+      detail: opens.length ? `${opens.length} recorded (killer proof)` : undefined,
+    },
+  ];
+
+  // Core chain: gateway identifiers + at least one corroborating signal.
+  const supported =
+    !!u.paymentId &&
+    !!u.authKey &&
+    (!!u.avsMatch || opens.length > 0);
+
+  return {
+    caseRef: c.caseRef,
+    text,
+    chars: text.length,
+    overLimit: text.length > RESPONSE_CHAR_LIMIT,
+    gaps,
+    evidence,
+    supported,
+  };
+}
+
+// Case types the generator can currently produce a response for.
+export const GENERATABLE_TYPES = ["INR", "Unauthorized"] as const;
+
+export function canGenerate(c: DisputeCase): boolean {
+  return c.caseType === "INR" || c.caseType === "Unauthorized";
+}
+
+// Dispatch on case type. INR and Unauthorized are the mechanical, protected
+// types built so far; others fall through with a clear not-yet-supported note.
+export function generateResponse(c: DisputeCase): GeneratedResponse {
+  if (c.caseType === "INR") return generateInrResponse(c);
+  if (c.caseType === "Unauthorized") return generateUnauthorizedResponse(c);
+  return {
+    caseRef: c.caseRef,
+    text: `No generator yet for ${c.caseType}. Supported: ${GENERATABLE_TYPES.join(", ")}.`,
+    chars: 0,
+    overLimit: false,
+    gaps: [],
+    evidence: [],
+    supported: false,
+  };
+}

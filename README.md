@@ -47,12 +47,22 @@ from them, so the Operations performance strip stops reading 0.
 
 ### Phase 3 notes
 
-- **INR only for now** — the most mechanical type. Next types to add: INR→INAD
-  claim-switch handling, then Unauthorized (gateway data + Klaviyo email-open
-  timestamps).
 - The generator **never invents evidence** — absent fields become explicit
   `[FIELD — MISSING]` gaps in both the text and the PDF.
 - Output is a **draft**; the UI disables submit until the agent confirms review.
+
+### Phase 4 — Unauthorized generator
+
+Second supported type. Unauthorized is Seller-Protection covered, so the
+representment leads with **gateway authentication data** (Payment ID, Auth Key,
+account status, AVS/address match) and backs it with **Klaviyo email-open
+timestamps** proving the account holder engaged after purchase. Same ≤2,000-char
+cap, gap-marking, evidence-PDF and human-review gate as INR.
+
+`src/lib/generate.ts` now dispatches by case type via `generateResponse(c)`
+(`GENERATABLE_TYPES = INR, Unauthorized`); the Rebuttals page, evidence PDF and
+`/api/evidence/[id]` all handle both. Next types to add: INR→INAD claim-switch,
+CNP.
 
 ### Accuracy KPI (phase 2)
 

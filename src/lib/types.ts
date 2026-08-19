@@ -48,6 +48,23 @@ export interface InrEvidence {
   };
 }
 
+// Evidence for an Unauthorized case. Unauthorized is Seller-Protection covered,
+// so the play is gateway authentication data — Payment ID, Auth Key, account
+// status, AVS/address match — plus Klaviyo email-open timestamps proving the
+// account holder engaged after purchase (the strongest secondary proof).
+export interface KlaviyoOpen {
+  campaign: string;
+  openedAt: string; // ISO datetime
+}
+export interface UnauthorizedEvidence {
+  paymentId?: string;
+  authKey?: string;
+  accountStatus?: string; //  e.g. "good standing"
+  avsMatch?: boolean; //      billing address matched account on file
+  shippedToAccountAddress?: boolean;
+  klaviyoOpens?: KlaviyoOpen[]; // email-open evidence
+}
+
 // A single dispute case = one Case Log row.
 export interface DisputeCase {
   id: string;
@@ -67,4 +84,5 @@ export interface DisputeCase {
   deadline?: string | null; //       S — typed deadline (Submission Rate)
   orderDate?: string | null; //      order placed date (for the response body)
   evidence?: InrEvidence; //         INR evidence (phase 3 generator)
+  unauthEvidence?: UnauthorizedEvidence; // Unauthorized evidence (phase 4)
 }

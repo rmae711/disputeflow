@@ -1,5 +1,6 @@
 import { getCaseById } from "@/lib/data";
 import { buildEvidencePdf } from "@/lib/evidencePdf";
+import { canGenerate } from "@/lib/generate";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +12,11 @@ export async function GET(
   if (!c) {
     return new Response("Case not found", { status: 404 });
   }
-  if (c.caseType !== "INR") {
-    return new Response("Evidence generator currently supports INR only", {
-      status: 400,
-    });
+  if (!canGenerate(c)) {
+    return new Response(
+      "Evidence generator currently supports INR and Unauthorized only",
+      { status: 400 },
+    );
   }
 
   const pdf = await buildEvidencePdf(c);

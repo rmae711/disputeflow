@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getCases } from "@/lib/data";
 import { CURRENT_AGENT } from "@/lib/session";
-import { generateInrResponse, RESPONSE_CHAR_LIMIT } from "@/lib/generate";
+import { canGenerate, generateResponse, RESPONSE_CHAR_LIMIT } from "@/lib/generate";
 import { PageTitle } from "@/components/ui";
 import { ResponseActions } from "@/components/ResponseActions";
 
@@ -12,33 +12,33 @@ export default function Rebuttals({
 }: {
   searchParams: { case?: string };
 }) {
-  // INR first — the most mechanical case type the generator supports today.
-  const inrCases = getCases().filter(
-    (c) => c.agent === CURRENT_AGENT && c.caseType === "INR",
+  // Supported types: INR (proof of delivery) and Unauthorized (gateway data).
+  const genCases = getCases().filter(
+    (c) => c.agent === CURRENT_AGENT && canGenerate(c),
   );
   const selected =
-    inrCases.find((c) => c.id === searchParams.case) ?? inrCases[0];
+    genCases.find((c) => c.id === searchParams.case) ?? genCases[0];
 
   return (
     <div>
       <PageTitle
         title="Rebuttals"
-        subtitle="INR response generator — built from the live case record. Reason code → template, evidence → proof-of-delivery, missing fields → visible gaps."
+        subtitle="Response generator — built from the live case record. Reason code → template, evidence → defense line, missing fields → visible gaps. Supports INR and Unauthorized."
       />
 
-      {inrCases.length === 0 ? (
+      {genCases.length === 0 ? (
         <div className="rounded-lg border border-line bg-panel px-4 py-8 text-center text-sm text-slate-500">
-          No INR cases in your queue.
+          No generatable cases (INR / Unauthorized) in your queue.
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
           {/* case picker */}
           <div className="space-y-1">
             <div className="mb-1 text-[11px] uppercase tracking-wide text-slate-400">
-              INR cases ({inrCases.length})
+              Cases ({genCases.length})
             </div>
-            {inrCases.map((c) => {
-              const g = generateInrResponse(c);
+            {genCases.map((c) => {
+              const g = generateResponse(c);
               const active = c.id === selected.id;
               return (
                 <Link
@@ -58,13 +58,13 @@ export default function Rebuttals({
                       }`}
                       title={
                         g.supported
-                          ? "Core proof-of-delivery present"
+                          ? "Core evidence present"
                           : "Missing core evidence"
                       }
                     />
                   </div>
                   <div className="truncate text-xs text-slate-400">
-                    {c.store} · €{c.amount}
+                    {c.caseType} · {c.store} · €{c.amount}
                   </div>
                 </Link>
               );
@@ -83,18 +83,21 @@ export default function Rebuttals({
 
 function GeneratedPanel({ caseId }: { caseId: string }) {
   const c = getCases().find((x) => x.id === caseId)!;
-  const g = generateInrResponse(c);
+  const g = generateResponse(c);
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <span className="font-head text-lg text-ice">{c.caseRef}</span>
+        <span className="rounded bg-gold/15 px-2 py-0.5 text-xs text-gold">
+          {c.caseType}
+        </span>
         <span className="text-sm text-slate-400">
           {c.store} · {c.processor} · €{c.amount}
         </span>
         {g.supported ? (
           <span className="rounded bg-success/20 px-2 py-0.5 text-xs text-success">
-            proof of delivery present
+            core evidence present
           </span>
         ) : (
           <span className="rounded bg-danger/20 px-2 py-0.5 text-xs text-danger">

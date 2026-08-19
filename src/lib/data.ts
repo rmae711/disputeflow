@@ -12,6 +12,7 @@ import type {
   InrEvidence,
   Outcome,
   Processor,
+  UnauthorizedEvidence,
 } from "./types";
 import type { ProcessorRecord } from "./reconcile";
 
@@ -120,6 +121,33 @@ export function buildCases(now: Date): DisputeCase[] {
       };
     }
 
+    // Unauthorized cases carry gateway authentication evidence + Klaviyo opens,
+    // again with deliberate gaps for the phase-4 generator.
+    let unauthEvidence: UnauthorizedEvidence | undefined;
+    if (caseType === "Unauthorized") {
+      const q = rand();
+      const opens: { campaign: string; openedAt: string }[] = [];
+      if (q > 0.45) {
+        opens.push({
+          campaign: "Order confirmation",
+          openedAt: iso(now, orderDaysAgo - 1, 12),
+        });
+        if (q > 0.7)
+          opens.push({
+            campaign: "Shipping update",
+            openedAt: iso(now, orderDaysAgo - 3, 15),
+          });
+      }
+      unauthEvidence = {
+        paymentId: q > 0.12 ? `PAYID-${processor.slice(0, 2).toUpperCase()}${200000 + n}` : undefined,
+        authKey: q > 0.18 ? `A${(700000 + n).toString(36).toUpperCase()}` : undefined,
+        accountStatus: q > 0.3 ? "good standing" : undefined,
+        avsMatch: q > 0.35,
+        shippedToAccountAddress: q > 0.4,
+        klaviyoOpens: opens.length ? opens : undefined,
+      };
+    }
+
     cases.push({
       id: `C${String(n).padStart(4, "0")}`,
       customerEmail: `buyer${n}@example.com`,
@@ -140,6 +168,7 @@ export function buildCases(now: Date): DisputeCase[] {
           : iso(now, -opts.deadlineDaysAhead, 17),
       orderDate: iso(now, orderDaysAgo),
       evidence,
+      unauthEvidence,
     });
   };
 

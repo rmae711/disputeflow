@@ -5,7 +5,7 @@
 
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { DisputeCase } from "./types";
-import { generateInrResponse } from "./generate";
+import { generateResponse } from "./generate";
 
 const NAVY = rgb(0.043, 0.121, 0.227);
 const GOLD = rgb(0.722, 0.627, 0.325);
@@ -14,7 +14,7 @@ const RED = rgb(0.82, 0.29, 0.29);
 const GREEN = rgb(0.18, 0.62, 0.36);
 
 export async function buildEvidencePdf(c: DisputeCase): Promise<Uint8Array> {
-  const gen = generateInrResponse(c);
+  const gen = generateResponse(c);
   const doc = await PDFDocument.create();
   doc.setTitle(`DisputeFlow evidence — ${c.caseRef}`);
   doc.setAuthor("Rudgie Mae Manicad · Dispute & Compliance Manager");
@@ -57,7 +57,7 @@ export async function buildEvidencePdf(c: DisputeCase): Promise<Uint8Array> {
   // Header
   page.drawText("DisputeFlow", { x: M, y, size: 20, font: bold, color: GOLD });
   y -= 24;
-  page.drawText("INR representment — evidence pack", {
+  page.drawText(`${c.caseType} representment — evidence pack`, {
     x: M,
     y,
     size: 12,
@@ -71,7 +71,7 @@ export async function buildEvidencePdf(c: DisputeCase): Promise<Uint8Array> {
   // Case facts
   line(`Case ref: ${c.caseRef}`, 10, bold);
   line(`Processor: ${c.processor}   ·   Store: ${c.store}`, 10);
-  line(`Type: INR (Item Not Received)   ·   Amount: EUR ${c.amount}`, 10);
+  line(`Type: ${c.caseType}   ·   Amount: EUR ${c.amount}`, 10);
   line(`Agent: ${c.agent}`, 10);
   y -= 8;
 
