@@ -64,6 +64,44 @@ export interface Deflection {
   actioned: boolean;
 }
 
+// A refund the team owes as part of a resolution — the offer ladder's output.
+// Logged when the offer is accepted or the case is conceded, and cleared when
+// the payout actually leaves. The gap between those two is the Refund Queue.
+export interface RefundRequest {
+  kind: "partial" | "full";
+  amount: number; //     EUR actually refunded
+  percent?: number; //   ladder rung for a partial (30 / 35 / 40 / 50 / 60)
+  requestedAt: string;
+  paidAt?: string; //    unset = still awaiting payout
+  requestedBy: string; // the agent who agreed it
+}
+
+// A standing RDR rule. RDR only fires where a rule says it should, so these are
+// the switch that decides which disputes are bought off automatically and which
+// ones the team gets to fight. A rule that is too wide quietly auto-refunds
+// cases the team would have won; that trade-off is the whole point of managing
+// them, and is what the rules screen measures.
+export interface RuleScope {
+  stores?: string[]; //      empty = every store on the processor
+  caseTypes?: CaseType[]; // empty = every dispute reason
+  maxAmount?: number; //     EUR — only auto-refund at or below this order value
+  minAmount?: number; //     EUR — and at or above this one
+}
+
+export interface RdrRule {
+  id: string;
+  name: string;
+  processor: Processor; //  card networks only — never PayPal
+  scope: RuleScope;
+  feePerFire: number; //    EUR charged by the network each time it resolves
+  monthlyCap?: number; //   stop firing after this many deflections in a month
+  status: "active" | "paused" | "draft";
+  priority: number; //      lower number wins when several rules match
+  note?: string;
+  createdBy: string;
+  updatedAt: string;
+}
+
 // Evidence attached to an INR (Item Not Received) case. INR is Seller-Protection
 // covered, so the play is proof of delivery — lead with the carrier record, and
 // the buyer's own written confirmation of receipt is the single strongest piece.
@@ -118,6 +156,7 @@ export interface DisputeCase {
   deadline?: string | null; //       S — typed deadline (Submission Rate)
   orderDate?: string | null; //      order placed date (for the response body)
   deflection?: Deflection; //        RDR / early-alert deflection, when one fired
+  refund?: RefundRequest; //         refund owed / paid as part of the resolution
   evidence?: InrEvidence; //         INR evidence (phase 3 generator)
   unauthEvidence?: UnauthorizedEvidence; // Unauthorized evidence (phase 4)
 }

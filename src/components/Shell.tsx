@@ -22,6 +22,7 @@ const MANAGER_NAV = [
   ["/manager/overdue", "Overdue"],
   ["/manager/review", "Under Review"],
   ["/manager/alerts", "Alerts / RDR"],
+  ["/manager/rules", "RDR Rules"],
   ["/manager/closed", "Closed"],
   ["/manager/reconciliation", "Reconciliation"],
   ["/manager/stores", "Stores"],

@@ -14,10 +14,13 @@ import type {
   InrEvidence,
   Outcome,
   Processor,
+  RdrRule,
+  RefundRequest,
   UnauthorizedEvidence,
 } from "./types";
 import type { ProcessorRecord } from "./reconcile";
 import { bucketOf } from "./winrate";
+import { SEED_RULES } from "./rules";
 
 // tiny deterministic LCG so the dataset is stable across renders
 function lcg(seed: number) {
@@ -46,7 +49,8 @@ const EXCLUDED_OUTCOMES: Outcome[] = [
   "Refunded - returned merchandise",
 ];
 const DEFLECTED: Outcome = "Deflected - auto-refund";
-const RDR_RULES = ["RDR-LOW-VALUE", "RDR-INR", "RDR-DIGITAL"];
+// Ladder rungs, for the partial refunds an accepted offer produces.
+const LADDER = [30, 35, 40, 50];
 const CASE_TYPES: CaseType[] = ["INAD", "INR", "CNP", "Unauthorized"];
 
 function iso(now: Date, daysAgo: number, hour = 10): string {
@@ -90,10 +94,19 @@ export function buildCases(now: Date): DisputeCase[] {
       submitted?: boolean;
       deadlineDaysAhead?: number | null;
       deflect?: DeflectionChannel;
+      rule?: RdrRule;
     } = {},
   ) => {
     n++;
-    const caseType = pick(CASE_TYPES);
+    // An RDR firing is shaped by the rule that fired it — the case has to
+    // genuinely qualify, or the deflection log shows a low-value rule against a
+    // €200 order and the rules screen scores itself on fiction.
+    const caseType = opts.rule?.scope.caseTypes?.length
+      ? pick(opts.rule.scope.caseTypes)
+      : pick(CASE_TYPES);
+    const lo = opts.rule?.scope.minAmount ?? 30;
+    const hi = opts.rule?.scope.maxAmount ?? 200;
+    const amount = lo + Math.floor(rand() * Math.max(1, hi - lo));
     const level: DisputeLevel =
       outcome === "Open" ? (rand() > 0.5 ? "Inquiry" : "Claim") : "Claim";
     const submitted = opts.deflect
@@ -134,9 +147,10 @@ export function buildCases(now: Date): DisputeCase[] {
           refundedAt:
             decisionDaysAgo != null ? iso(now, decisionDaysAgo) : undefined,
           fee:
-            opts.deflect === "RDR" ? 30 : 18 + Math.floor(rand() * 22),
-          ruleId:
-            opts.deflect === "RDR" ? RDR_RULES[n % RDR_RULES.length] : undefined,
+            opts.deflect === "RDR"
+              ? (opts.rule?.feePerFire ?? 30)
+              : 18 + Math.floor(rand() * 22),
+          ruleId: opts.deflect === "RDR" ? opts.rule?.id : undefined,
           actioned: true,
         }
       : undefined;
@@ -199,6 +213,36 @@ export function buildCases(now: Date): DisputeCase[] {
       };
     }
 
+    // Resolutions that owe the buyer money produce a refund request, which the
+    // Refund Queue clears when the payout actually leaves. Deflections are
+    // auto-refunded by the network, so they never join the queue.
+    let refund: RefundRequest | undefined;
+    if (!opts.deflect) {
+      const partial = outcome === "Offer accepted";
+      const full =
+        outcome === "Full refund - gave up" ||
+        outcome === "Refund - genuine cancellation" ||
+        outcome === "Refunded - returned merchandise";
+      if (partial || full) {
+        const percent = partial ? LADDER[n % LADDER.length] : undefined;
+        const requestedDaysAgo = decisionDaysAgo ?? 1;
+        refund = {
+          kind: partial ? "partial" : "full",
+          amount: partial
+            ? Math.round((amount * (percent as number)) / 100)
+            : amount,
+          percent,
+          requestedAt: iso(now, requestedDaysAgo, 16),
+          // Most payouts have cleared; the recent tail is what the queue works.
+          paidAt:
+            requestedDaysAgo > 3 || rand() > 0.45
+              ? iso(now, Math.max(0, requestedDaysAgo - 2), 11)
+              : undefined,
+          requestedBy: agent || owner,
+        };
+      }
+    }
+
     cases.push({
       id: `C${String(n).padStart(4, "0")}`,
       customerEmail: `buyer${n}@example.com`,
@@ -210,7 +254,7 @@ export function buildCases(now: Date): DisputeCase[] {
       agent: opts.deflect ? "" : agent,
       processor,
       outcome,
-      amount: 30 + Math.floor(rand() * 170),
+      amount,
       caseType,
       level,
       firstNotificationEmail: rand() > 0.5,
@@ -220,6 +264,7 @@ export function buildCases(now: Date): DisputeCase[] {
           : iso(now, -opts.deadlineDaysAhead, 17),
       orderDate: iso(now, orderDaysAgo),
       deflection,
+      refund,
       evidence,
       unauthEvidence,
     });
@@ -245,7 +290,10 @@ export function buildCases(now: Date): DisputeCase[] {
       wins: 11,
       losses: 13,
       excluded: 8,
-      outOfWindow: 10,
+      // Aged decided cases. They sit outside the rolling window so they move no
+      // reported win rate, but they are what gives the RDR rules screen enough
+      // fought comparables to judge a rule's scope against.
+      outOfWindow: 64,
       maxWindowDays: 58,
       rdr: 9,
       alerts: 6,
@@ -258,7 +306,7 @@ export function buildCases(now: Date): DisputeCase[] {
       wins: 5,
       losses: 7,
       excluded: 4,
-      outOfWindow: 5,
+      outOfWindow: 36,
       maxWindowDays: 58,
       rdr: 4,
       alerts: 3,
@@ -297,22 +345,37 @@ export function buildCases(now: Date): DisputeCase[] {
 
     // Deflections. These are EXCLUDED outcomes, so they add volume and cost
     // without touching a single win-rate denominator.
-    for (let i = 0; i < spec.rdr; i++)
-      push(spec.processor, pick(spec.stores), DEFLECTED, 1 + (i % spec.maxWindowDays), {
+    // Each RDR firing is attributed to an active rule for this processor, and
+    // the case is generated to match that rule's scope.
+    const rules = SEED_RULES.filter(
+      (r) => r.processor === spec.processor && r.status === "active",
+    );
+    const ruleAt = (i: number) => rules[i % rules.length];
+    const ruleStore = (r: (typeof rules)[number]) =>
+      r?.scope.stores?.length ? pick(r.scope.stores) : pick(spec.stores);
+
+    for (let i = 0; i < spec.rdr; i++) {
+      const rule = ruleAt(i);
+      push(spec.processor, ruleStore(rule), DEFLECTED, 1 + (i % spec.maxWindowDays), {
         deflect: "RDR",
+        rule,
       });
+    }
     for (let i = 0; i < spec.alerts; i++)
       push(spec.processor, pick(spec.stores), DEFLECTED, 1 + (i % spec.maxWindowDays), {
         deflect: "Alert",
       });
-    for (let i = 0; i < spec.rdrAged; i++)
+    for (let i = 0; i < spec.rdrAged; i++) {
+      const channel: DeflectionChannel = i % 3 === 0 ? "Alert" : "RDR";
+      const rule = channel === "RDR" ? ruleAt(i) : undefined;
       push(
         spec.processor,
-        pick(spec.stores),
+        rule ? ruleStore(rule) : pick(spec.stores),
         DEFLECTED,
         spec.maxWindowDays + 4 + (i % 45),
-        { deflect: i % 3 === 0 ? "Alert" : "RDR" },
+        { deflect: channel, rule },
       );
+    }
   }
 
   // Missed alerts. The window expired, the dispute became a real chargeback and

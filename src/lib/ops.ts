@@ -176,13 +176,19 @@ export interface Headline {
   openDisputes: number;
   overdue: number;
   unassigned: number;
-  atRisk: number; //       EUR exposure carried by undecided cases
+  atRisk: number; //         EUR exposure carried by undecided cases
   dueToday: number;
+  refundsPending: number; // refunds agreed but not yet paid out
+  refundsValue: number; //   EUR sitting in the payout queue
+  oldestUnassigned: string | null; // earliest deadline in the unassigned pool
+  // Movement since yesterday, for the delta badges.
+  delta: { open: number; overdue: number; unassigned: number; atRisk: number };
   trend: {
     open: number[];
     overdue: number[];
     unassigned: number[];
     atRisk: number[];
+    refunds: number[];
   };
 }
 
@@ -191,20 +197,41 @@ export function headline(
   ref: Date,
   days = 14,
 ): Headline {
-  const trend = { open: [], overdue: [], unassigned: [], atRisk: [] } as {
-    open: number[];
-    overdue: number[];
-    unassigned: number[];
-    atRisk: number[];
-  };
+  const trend = {
+    open: [],
+    overdue: [],
+    unassigned: [],
+    atRisk: [],
+    refunds: [],
+  } as Headline["trend"];
   for (let i = days - 1; i >= 0; i--) {
-    const s = snapshot(cases, new Date(ref.getTime() - i * DAY));
+    const at = new Date(ref.getTime() - i * DAY);
+    const s = snapshot(cases, at);
     trend.open.push(s.open);
     trend.overdue.push(s.overdue);
     trend.unassigned.push(s.unassigned);
     trend.atRisk.push(s.atRisk);
+    // Refunds agreed by the end of that day and still not paid out.
+    const end = new Date(startOfDay(at).getTime() + DAY - 1);
+    trend.refunds.push(
+      cases.filter(
+        (c) =>
+          c.refund &&
+          new Date(c.refund.requestedAt) <= end &&
+          (!c.refund.paidAt || new Date(c.refund.paidAt) > end),
+      ).length,
+    );
   }
   const today = snapshot(cases, ref);
+  const yesterday = snapshot(cases, new Date(ref.getTime() - DAY));
+
+  const unassignedDeadlines = cases
+    .filter((c) => isOpen(c) && !c.agent && c.deadline)
+    .map((c) => c.deadline!)
+    .sort();
+
+  const pending = cases.filter((c) => c.refund && !c.refund.paidAt);
+
   return {
     openDisputes: today.open,
     overdue: today.overdue,
@@ -213,6 +240,15 @@ export function headline(
     dueToday: cases.filter(
       (c) => isOpen(c) && !c.submittedAt && sameDay(c.deadline, ref),
     ).length,
+    refundsPending: pending.length,
+    refundsValue: pending.reduce((sum, c) => sum + c.refund!.amount, 0),
+    oldestUnassigned: unassignedDeadlines[0] ?? null,
+    delta: {
+      open: today.open - yesterday.open,
+      overdue: today.overdue - yesterday.overdue,
+      unassigned: today.unassigned - yesterday.unassigned,
+      atRisk: Math.round(today.atRisk - yesterday.atRisk),
+    },
     trend,
   };
 }
@@ -398,6 +434,15 @@ export function rollingWindowRate(
   ref: Date,
 ): WinRateResult {
   return computeWinRate(cases.filter((c) => inWindow(c, ref)));
+}
+
+/** "31 Aug" — for the sub-line on a headline card. */
+export function shortDay(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
 }
 
 export function eur(n: number): string {

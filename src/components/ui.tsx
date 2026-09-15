@@ -186,24 +186,59 @@ export function Sparkline({
   );
 }
 
-/** One of the big four cards across the top of Operations. */
+/**
+ * Day-on-day movement badge. `goodDirection` says which way is good for this
+ * particular metric — overdue falling is a win, open disputes falling is a win,
+ * but the badge must never colour a drop green by default.
+ */
+export function DeltaBadge({
+  delta,
+  goodDirection = "down",
+  display,
+}: {
+  delta: number;
+  goodDirection?: "up" | "down";
+  /** Preformatted magnitude, for a delta that carries a unit (e.g. "€128"). */
+  display?: string;
+}) {
+  if (delta === 0) return null;
+  const up = delta > 0;
+  const good = up ? goodDirection === "up" : goodDirection === "down";
+  return (
+    <span
+      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+        good ? "bg-success/15 text-success" : "bg-danger/15 text-danger"
+      }`}
+      title="change since yesterday"
+    >
+      {up ? "↑" : "↓"} {display ?? Math.abs(delta)}
+    </span>
+  );
+}
+
+/** One of the headline cards across the top of Operations. */
 export function HeroCard({
   label,
   value,
   sub,
   tone = "default",
   trend,
+  badge,
 }: {
   label: string;
   value: ReactNode;
-  sub: string;
+  sub: ReactNode;
   tone?: Tone;
   trend?: number[];
+  badge?: ReactNode;
 }) {
   return (
     <div className="rounded-lg border border-line bg-panel px-5 py-4">
-      <div className="text-[11px] uppercase tracking-wide text-slate-400">
-        {label}
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[11px] uppercase tracking-wide text-slate-400">
+          {label}
+        </div>
+        {badge}
       </div>
       <div
         className={`mt-2 font-head text-4xl font-semibold ${TONE_TEXT[tone]}`}

@@ -15,6 +15,7 @@ import {
   rollingWindowRate,
   rollup,
   shiftMonth,
+  shortDay,
   dueWithin,
 } from "@/lib/ops";
 import { managerRollup } from "@/lib/kpi";
@@ -23,6 +24,7 @@ import type { Processor } from "@/lib/types";
 import {
   AlertRow,
   Chip,
+  DeltaBadge,
   FootNote,
   GlanceStat,
   HeroCard,
@@ -151,7 +153,11 @@ export default function Operations({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.2em] text-slate-500">
-            {monthLabel(month)}
+            {ref.toLocaleDateString("en-GB", {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+            })}
           </div>
           <h1 className="mt-1 font-head text-4xl font-semibold text-ice">
             Operations
@@ -205,11 +211,19 @@ export default function Operations({
       </div>
 
       {/* ---------- headline cards ---------- */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <HeroCard
           label="Open disputes"
           value={head.openDisputes}
-          sub={`${head.dueToday} due today`}
+          sub={
+            <>
+              {head.dueToday} due today
+              <div className="text-[11px] text-slate-500">
+                {cohortRollup.total} received in {monthLabel(month)}
+              </div>
+            </>
+          }
+          badge={<DeltaBadge delta={head.delta.open} />}
           trend={head.trend.open}
         />
         <HeroCard
@@ -217,13 +231,19 @@ export default function Operations({
           value={head.overdue}
           sub="past deadline"
           tone={head.overdue > 0 ? "bad" : "good"}
+          badge={<DeltaBadge delta={head.delta.overdue} />}
           trend={head.trend.overdue}
         />
         <HeroCard
-          label="Unassigned"
+          label="Unassigned pool"
           value={head.unassigned}
-          sub="awaiting agent"
+          sub={
+            head.oldestUnassigned
+              ? `oldest deadline ${shortDay(head.oldestUnassigned)}`
+              : "awaiting agent"
+          }
           tone={head.unassigned > 0 ? "warn" : "good"}
+          badge={<DeltaBadge delta={head.delta.unassigned} />}
           trend={head.trend.unassigned}
         />
         <HeroCard
@@ -231,7 +251,24 @@ export default function Operations({
           value={eur(head.atRisk)}
           sub="claim exposure"
           tone="good"
+          badge={
+            <DeltaBadge
+              delta={head.delta.atRisk}
+              display={eur(Math.abs(head.delta.atRisk))}
+            />
+          }
           trend={head.trend.atRisk}
+        />
+        <HeroCard
+          label="Refund requests"
+          value={head.refundsPending}
+          sub={
+            head.refundsPending === 0
+              ? "none pending"
+              : `${eur(head.refundsValue)} awaiting payout`
+          }
+          tone={head.refundsPending > 0 ? "warn" : "good"}
+          trend={head.trend.refunds}
         />
       </div>
 
