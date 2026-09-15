@@ -1,6 +1,12 @@
 import { getCases } from "@/lib/data";
 import { eur } from "@/lib/ops";
-import { getRules, ruleImpact, scopeSummary, type RuleVerdict } from "@/lib/rules";
+import {
+  getRules,
+  isPersistent,
+  ruleImpact,
+  scopeSummary,
+  type RuleVerdict,
+} from "@/lib/rules";
 import {
   Chip,
   FootNote,
@@ -39,9 +45,14 @@ function StatusPill({ status }: { status: "active" | "paused" | "draft" }) {
   );
 }
 
-export default function RdrRules() {
+export default async function RdrRules({
+  searchParams,
+}: {
+  searchParams?: { error?: string };
+}) {
   const cases = getCases();
-  const impacts = getRules().map((r) => ruleImpact(r, cases));
+  const persistent = isPersistent();
+  const impacts = (await getRules()).map((r) => ruleImpact(r, cases));
 
   const active = impacts.filter((i) => i.rule.status === "active");
   const fired = impacts.reduce((s, i) => s + i.fired, 0);
@@ -55,6 +66,12 @@ export default function RdrRules() {
         title="RDR Rules"
         subtitle="The standing rules that decide which disputes are bought off automatically and which ones the team gets to fight. Every rule is scored against the cases matching the same profile that were actually fought — a rule firing on a profile we beat is spending money to lose."
       />
+
+      {searchParams?.error ? (
+        <div className="rounded-md border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
+          Not saved — {searchParams.error}
+        </div>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <HeroCard
@@ -206,11 +223,22 @@ export default function RdrRules() {
           </div>
         </details>
         <FootNote>
-          Rules live in memory until the{" "}
-          <span className="text-slate-400">rdr_rules</span> table from migration
-          0002 is wired to Supabase — edits hold for this server but do not
-          survive a restart, and they do not reach Verifi. Mirror anything you
-          change here in the Verifi console until the sync lands.
+          {persistent ? (
+            <>
+              Edits are written to the{" "}
+              <span className="text-slate-400">rdr_rules</span> table in Supabase
+              and survive restarts.
+            </>
+          ) : (
+            <>
+              <span className="text-danger">Not connected to Supabase.</span>{" "}
+              SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are unset, so rules are
+              being read from the in-memory seed and edits will be lost on
+              restart.
+            </>
+          )}{" "}
+          Either way they do not reach Verifi — mirror anything you change here
+          in the Verifi console until that sync is built.
         </FootNote>
       </Panel>
     </div>

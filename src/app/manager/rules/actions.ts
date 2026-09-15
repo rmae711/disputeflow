@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 
 import { getCases } from "@/lib/data";
 import { deleteRule, getRule, setRuleStatus, upsertRule } from "@/lib/rules";
@@ -37,6 +38,18 @@ function refresh() {
   revalidatePath("/manager");
 }
 
+// A write that fails must say so. Swallowing it would leave the manager looking
+// at a rule they believe is saved while it is still spending money the old way.
+async function guard(work: () => Promise<void>) {
+  try {
+    await work();
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "could not save";
+    redirect(`/manager/rules?error=${encodeURIComponent(message)}`);
+  }
+  refresh();
+}
+
 export async function saveRule(formData: FormData) {
   const name = text(formData, "name");
   const processor = text(formData, "processor") as Processor;
@@ -52,37 +65,40 @@ export async function saveRule(formData: FormData) {
   // An inverted band would match nothing; drop the floor rather than store it.
   const minAmount = max != null && min != null && min > max ? undefined : min;
 
-  upsertRule({
-    id: text(formData, "id") || undefined,
-    name,
-    processor,
-    stores: text(formData, "stores")
-      .split(",")
-      .map((v) => v.trim())
-      .filter(Boolean),
-    caseTypes: formData
-      .getAll("caseTypes")
-      .map((v) => String(v) as CaseType)
-      .filter((v) => CASE_TYPES.includes(v)),
-    minAmount,
-    maxAmount: max,
-    feePerFire: num(formData, "feePerFire") ?? 30,
-    monthlyCap: num(formData, "monthlyCap"),
-    priority: num(formData, "priority") ?? 100,
-    status: STATUSES.includes(status) ? status : "draft",
-    note: text(formData, "note") || undefined,
-    createdBy: CURRENT_AGENT,
+  await guard(async () => {
+    await upsertRule({
+      id: text(formData, "id") || undefined,
+      name,
+      processor,
+      stores: text(formData, "stores")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+      caseTypes: formData
+        .getAll("caseTypes")
+        .map((v) => String(v) as CaseType)
+        .filter((v) => CASE_TYPES.includes(v)),
+      minAmount,
+      maxAmount: max,
+      feePerFire: num(formData, "feePerFire") ?? 30,
+      monthlyCap: num(formData, "monthlyCap"),
+      priority: num(formData, "priority") ?? 100,
+      status: STATUSES.includes(status) ? status : "draft",
+      note: text(formData, "note") || undefined,
+      createdBy: CURRENT_AGENT,
+    });
   });
-
-  refresh();
 }
 
 export async function toggleRule(formData: FormData) {
   const id = text(formData, "id");
-  const rule = getRule(id);
+  const rule = await getRule(id);
   if (!rule) return;
-  setRuleStatus(id, rule.status === "active" ? "paused" : "active");
-  refresh();
+  await guard(() =>
+    setRuleStatus(id, rule.status === "active" ? "paused" : "active").then(
+      () => undefined,
+    ),
+  );
 }
 
 export async function removeRule(formData: FormData) {
@@ -90,10 +106,8 @@ export async function removeRule(formData: FormData) {
   // A rule that has already fired is referenced by every deflection it caused,
   // so deleting it would orphan that history. Pause it instead.
   const hasFired = getCases().some((c) => c.deflection?.ruleId === id);
-  if (hasFired) {
-    setRuleStatus(id, "paused");
-  } else {
-    deleteRule(id);
-  }
-  refresh();
+  await guard(async () => {
+    if (hasFired) await setRuleStatus(id, "paused");
+    else await deleteRule(id);
+  });
 }

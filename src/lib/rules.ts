@@ -9,13 +9,25 @@
 // that WERE fought, so a rule can be judged on what it gives away rather than
 // on how much it fires.
 //
-// The store is process-local until the rdr_rules table (migration 0002) is
-// wired to Supabase: edits survive navigation but not a restart, and on
-// multi-instance hosting each instance keeps its own copy. Swap `ensure()` for
-// a query and everything above it keeps working.
+// Rules are read from and written to the `rdr_rules` table when SUPABASE_URL
+// and SUPABASE_SERVICE_ROLE_KEY are set, so edits persist across restarts and
+// across instances. Without those variables the module falls back to the
+// in-memory seed, which keeps the app runnable in a checkout with no
+// credentials — `isPersistent()` says which mode is live, and the page states
+// it rather than letting anyone assume an edit was saved.
 
 import type { CaseType, DisputeCase, Processor, RdrRule } from "./types";
 import { computeWinRate, targetFor, type WinRateResult } from "./winrate";
+import {
+  fetchRules,
+  isPersistent,
+  persistDelete,
+  persistRule,
+  persistStatus,
+  rulesClient,
+} from "./rulesRepo";
+
+export { isPersistent };
 
 // Seed rules — the standing configuration the deflection history was generated
 // from. Frozen: editing a rule must not rewrite what already fired.
@@ -83,43 +95,59 @@ export const SEED_RULES: readonly RdrRule[] = [
   },
 ] as const;
 
-let _rules: RdrRule[] | null = null;
+let _fallback: RdrRule[] | null = null;
 
+/** In-memory copy of the seed, used only when Supabase is not configured. */
 function ensure(): RdrRule[] {
-  if (!_rules) {
-    _rules = SEED_RULES.map((r) => ({ ...r, scope: { ...r.scope } }));
+  if (!_fallback) {
+    _fallback = SEED_RULES.map((r) => ({ ...r, scope: { ...r.scope } }));
   }
-  return _rules;
+  return _fallback;
 }
 
 function byPriority(a: RdrRule, b: RdrRule): number {
   return a.priority - b.priority || a.name.localeCompare(b.name);
 }
 
-export function getRules(): RdrRule[] {
+export async function getRules(): Promise<RdrRule[]> {
+  const client = rulesClient();
+  if (client) return (await fetchRules(client)).sort(byPriority);
   return ensure().slice().sort(byPriority);
 }
 
-export function getRule(id: string): RdrRule | undefined {
-  return ensure().find((r) => r.id === id);
+export async function getRule(id: string): Promise<RdrRule | undefined> {
+  return (await getRules()).find((r) => r.id === id);
 }
 
 /** Rules that can actually fire, in the order they are evaluated. */
-export function activeRules(processor?: Processor): RdrRule[] {
-  return getRules().filter(
+export async function activeRules(processor?: Processor): Promise<RdrRule[]> {
+  return (await getRules()).filter(
     (r) => r.status === "active" && (!processor || r.processor === processor),
   );
 }
 
-export function setRuleStatus(id: string, status: RdrRule["status"]): boolean {
-  const rule = getRule(id);
+export async function setRuleStatus(
+  id: string,
+  status: RdrRule["status"],
+): Promise<boolean> {
+  const client = rulesClient();
+  if (client) {
+    await persistStatus(client, id, status);
+    return true;
+  }
+  const rule = ensure().find((r) => r.id === id);
   if (!rule) return false;
   rule.status = status;
   rule.updatedAt = new Date().toISOString().slice(0, 10);
   return true;
 }
 
-export function deleteRule(id: string): boolean {
+export async function deleteRule(id: string): Promise<boolean> {
+  const client = rulesClient();
+  if (client) {
+    await persistDelete(client, id);
+    return true;
+  }
   const rules = ensure();
   const i = rules.findIndex((r) => r.id === id);
   if (i === -1) return false;
@@ -143,7 +171,7 @@ export interface RuleInput {
   createdBy: string;
 }
 
-function slugId(name: string): string {
+function slugId(name: string, taken: Set<string>): string {
   const base =
     name
       .toUpperCase()
@@ -152,18 +180,30 @@ function slugId(name: string): string {
       .slice(0, 24) || "RULE";
   let id = `RDR-${base}`;
   let n = 2;
-  while (getRule(id)) id = `RDR-${base}-${n++}`;
+  while (taken.has(id)) id = `RDR-${base}-${n++}`;
   return id;
 }
 
-export function upsertRule(input: RuleInput): RdrRule {
+export async function upsertRule(input: RuleInput): Promise<RdrRule> {
   const scope = {
     stores: input.stores.length ? input.stores : undefined,
     caseTypes: input.caseTypes.length ? input.caseTypes : undefined,
     minAmount: input.minAmount,
     maxAmount: input.maxAmount,
   };
-  const existing = input.id ? getRule(input.id) : undefined;
+
+  const client = rulesClient();
+  if (client) {
+    const existingRules = await getRules();
+    const id =
+      input.id ?? slugId(input.name, new Set(existingRules.map((r) => r.id)));
+    await persistRule(client, input, id);
+    const saved = (await getRules()).find((r) => r.id === id);
+    if (!saved) throw new Error("rule did not come back after save");
+    return saved;
+  }
+
+  const existing = input.id ? ensure().find((r) => r.id === input.id) : undefined;
 
   if (existing) {
     Object.assign(existing, {
@@ -181,7 +221,7 @@ export function upsertRule(input: RuleInput): RdrRule {
   }
 
   const rule: RdrRule = {
-    id: slugId(input.name),
+    id: slugId(input.name, new Set(ensure().map((r) => r.id))),
     name: input.name,
     processor: input.processor,
     scope,
@@ -211,7 +251,7 @@ export function matchesRule(rule: RdrRule, c: DisputeCase): boolean {
 }
 
 /** The first active rule that would claim this case, priority order. */
-export function ruleFor(c: DisputeCase, rules = activeRules()): RdrRule | undefined {
+export function ruleFor(c: DisputeCase, rules: RdrRule[]): RdrRule | undefined {
   return rules.find((r) => matchesRule(r, c));
 }
 
