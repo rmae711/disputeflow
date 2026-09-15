@@ -28,9 +28,41 @@ export type Outcome =
   // ---- EXCLUDED ----
   | "Open" //                open / pending, no decision yet
   | "Refund - genuine cancellation"
-  | "Refunded - returned merchandise";
+  | "Refunded - returned merchandise"
+  | "Deflected - auto-refund"; // resolved by RDR / early alert before it could
+  //                              ever be worked — see Deflection below
 
 export type WinBucket = "Win" | "Loss" | "Excluded";
+
+// Pre-chargeback deflection.
+//
+// Visa RDR (Rapid Dispute Resolution, via Verifi) auto-refunds a qualifying
+// dispute under a standing rule the moment it is raised. Ethoca / Verifi CDRN
+// early alerts instead notify us, leaving a short window to refund before the
+// chargeback is raised at all.
+//
+// Either way the case is resolved without ever being worked, so it can be
+// neither won nor lost — it is EXCLUDED from the win rate, exactly like an open
+// case, because scoring the team on a dispute they never saw is meaningless.
+// It is still real money out, it still carries a network fee, and it still
+// keeps a chargeback off the count that drives the dispute-rate band — which is
+// the entire reason for paying for the programme.
+export type DeflectionChannel =
+  | "RDR" //    Visa RDR — auto-refunded by standing rule, no human in the loop
+  | "Alert"; // Ethoca / Verifi CDRN — we choose whether to refund in time
+
+export interface Deflection {
+  channel: DeflectionChannel;
+  alertedAt: string; //    ISO — when the RDR notice / alert landed
+  refundedAt?: string; //  ISO — when the deflecting refund settled
+  fee: number; //          EUR — network/provider fee, charged either way
+  ruleId?: string; //      RDR only — the standing rule that fired
+  // Alerts only: refunded inside the window. FALSE means the window expired,
+  // the dispute became a real chargeback, and it is fought like any other case
+  // — with the alert fee already paid. That is what makes a missed alert
+  // expensive, and why it is tracked separately from a late submission.
+  actioned: boolean;
+}
 
 // Evidence attached to an INR (Item Not Received) case. INR is Seller-Protection
 // covered, so the play is proof of delivery — lead with the carrier record, and
@@ -85,6 +117,7 @@ export interface DisputeCase {
   firstNotificationEmail?: boolean; // P
   deadline?: string | null; //       S — typed deadline (Submission Rate)
   orderDate?: string | null; //      order placed date (for the response body)
+  deflection?: Deflection; //        RDR / early-alert deflection, when one fired
   evidence?: InrEvidence; //         INR evidence (phase 3 generator)
   unauthEvidence?: UnauthorizedEvidence; // Unauthorized evidence (phase 4)
 }

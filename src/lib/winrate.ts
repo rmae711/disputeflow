@@ -19,7 +19,12 @@ const WIN_OUTCOMES: Outcome[] = [
 ];
 
 const LOSS_OUTCOMES: Outcome[] = ["Lost", "Full refund - gave up"];
-// Everything else is EXCLUDED: Open, genuine cancellation, returned merchandise.
+// Everything else is EXCLUDED: Open, genuine cancellation, returned merchandise,
+// and RDR / early-alert deflections. Adding "Deflected - auto-refund" to the
+// EXCLUDED side does not move any existing case between buckets — a deflected
+// dispute is resolved before anyone can work it, so it belongs with Open rather
+// than with a loss the team actually conceded.
+export const DEFLECTED_OUTCOME: Outcome = "Deflected - auto-refund";
 
 export function bucketOf(outcome: Outcome): WinBucket {
   if (WIN_OUTCOMES.includes(outcome)) return "Win";
@@ -48,6 +53,12 @@ export interface WinRateResult {
   winRate: number | null; //   refund-inclusive %, null when nothing decided
   hardWins: number; //         "Won" only
   hardWinRate: number | null; // Won ÷ (Won + Lost) — combat rate, excl. absorbed
+  deflected: number; //        RDR / actioned-alert auto-refunds
+  // The processor's own view: wins ÷ (wins + losses + deflected). A processor
+  // dashboard counts an RDR auto-refund as a dispute resolved against the
+  // merchant, so this is the number to quote when reconciling against PayPal's
+  // or Whop's screen. It is NOT the KPI — the team never got to fight these.
+  processorWinRate: number | null;
 }
 
 // Compute the win rate over a set of cases already filtered to the window/segment.
@@ -56,6 +67,7 @@ export function computeWinRate(cases: DisputeCase[]): WinRateResult {
   let losses = 0;
   let hardWins = 0;
   let hardLosses = 0;
+  let deflected = 0;
 
   for (const c of cases) {
     const bucket = bucketOf(c.outcome);
@@ -64,10 +76,13 @@ export function computeWinRate(cases: DisputeCase[]): WinRateResult {
 
     if (c.outcome === "Won") hardWins++;
     else if (c.outcome === "Lost") hardLosses++;
+
+    if (c.outcome === DEFLECTED_OUTCOME) deflected++;
   }
 
   const decided = wins + losses;
   const hardDecided = hardWins + hardLosses;
+  const processorDecided = decided + deflected;
 
   return {
     wins,
@@ -76,6 +91,9 @@ export function computeWinRate(cases: DisputeCase[]): WinRateResult {
     winRate: decided === 0 ? null : (wins / decided) * 100,
     hardWins,
     hardWinRate: hardDecided === 0 ? null : (hardWins / hardDecided) * 100,
+    deflected,
+    processorWinRate:
+      processorDecided === 0 ? null : (wins / processorDecided) * 100,
   };
 }
 

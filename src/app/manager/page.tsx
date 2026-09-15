@@ -258,7 +258,7 @@ export default function Operations({
           <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500">
             Pipeline
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-4 sm:grid-cols-6">
+          <div className="mt-3 grid grid-cols-4 gap-4 sm:grid-cols-7">
             <PipelineStage label="Received" value={cohortRollup.total} />
             <PipelineStage
               label="Unassigned"
@@ -269,6 +269,11 @@ export default function Operations({
             <PipelineStage label="Submitted" value={cohortRollup.answered} />
             <PipelineStage label="Won" value={cohortRollup.won} tone="won" />
             <PipelineStage label="Lost" value={cohortRollup.lost} tone="lost" />
+            <PipelineStage
+              label="Deflected"
+              value={cohortRollup.deflected}
+              tone="warn"
+            />
           </div>
 
           <div className="mt-4 grid grid-cols-2 divide-line rounded-md border border-line bg-panel2 sm:grid-cols-4 sm:divide-x">
@@ -333,6 +338,20 @@ export default function Operations({
                 hard <Pct value={p.result.hardWinRate} /> · {p.result.wins} of{" "}
                 {p.result.decided} decided
               </div>
+              <div className="mt-2 border-t border-line pt-2 text-[11px] text-slate-500">
+                {p.result.deflected > 0 ? (
+                  <>
+                    Processor view{" "}
+                    <span className="text-goldbright">
+                      <Pct value={p.result.processorWinRate} />
+                    </span>{" "}
+                    — {p.result.deflected} RDR / alert auto-refunds in their
+                    denominator
+                  </>
+                ) : (
+                  <>No RDR or alert cover on this processor</>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -369,10 +388,12 @@ export default function Operations({
                   <Th>Store</Th>
                   <Th align="right">Won</Th>
                   <Th align="right">Lost</Th>
+                  <Th align="right">RDR</Th>
                   <Th align="right">Settled</Th>
                   <Th align="right">Refunded</Th>
                   <Th align="right">Pending</Th>
                   <Th align="right">Gross</Th>
+                  <Th align="right">Defended</Th>
                   <Th align="right">Hard</Th>
                 </tr>
               </thead>
@@ -394,9 +415,15 @@ export default function Operations({
                       </td>
                       <Num className="text-success">{s.won}</Num>
                       <Num>{s.lost}</Num>
+                      <Num className={s.deflected > 0 ? "text-goldbright" : "text-slate-600"}>
+                        {s.deflected}
+                      </Num>
                       <Num className="text-gold">{s.settled}</Num>
                       <Num className="text-goldbright">{s.refunded}</Num>
                       <Num>{s.pending}</Num>
+                      <Num className="text-slate-400">
+                        <Pct value={s.rate.processorWinRate} />
+                      </Num>
                       <td
                         className={`px-4 py-3 text-right font-head text-xl font-semibold ${
                           s.rate.winRate == null
@@ -422,24 +449,33 @@ export default function Operations({
           </div>
         )}
         <FootNote>
-          <span className="text-slate-400">Gross</span> = (Won + Cancelled +
+          <span className="text-slate-400">Defended</span> = (Won + Cancelled +
           Offer accepted + Refunded–customer retracted) ÷ (those + Lost + Full
-          refund–gave up) — the locked win-rate definition; settlements count as
-          wins because settling is the strategy.{" "}
+          refund–gave up) — the locked win-rate definition and the KPI;
+          settlements count as wins because settling is the strategy.{" "}
           <span className="text-slate-400">Settled</span> is the slice of those
           wins that came from the offer ladder rather than a clean win.{" "}
           <span className="text-slate-400">Refunded</span> = genuine
           cancellations and returned merchandise — EXCLUDED from the win rate
           entirely, but still money out.{" "}
+          <span className="text-slate-400">RDR</span> = disputes auto-refunded by
+          Visa RDR or an early alert before anyone could work them — EXCLUDED
+          from Defended for the same reason an open case is: the team never got
+          to fight them.{" "}
+          <span className="text-slate-400">Gross</span> = wins ÷ (wins + losses +
+          RDR), which is how the processor&apos;s own dashboard counts it — use
+          this one when reconciling against PayPal&apos;s or Whop&apos;s screen,
+          never as the KPI.{" "}
           <span className="text-slate-400">Hard</span> = Won ÷ (Won + Lost), the
-          combat rate — coaching stat only, never shown without gross beside it.
+          combat rate — coaching stat only, never shown without Defended beside
+          it.
         </FootNote>
       </Panel>
 
       {/* ---------- win rate by intake month ---------- */}
       <Panel
-        title="Win rate — by intake month"
-        subtitle="Each month's disputes followed through to their outcome · click a month to load it above"
+        title="Win rate — RDR-adjusted"
+        subtitle="Each month's disputes followed through to their outcome · Defended excludes RDR, Gross counts it · click a month to load it above"
         right={<Chip>Intake cohort</Chip>}
       >
         <div className="overflow-x-auto">
@@ -448,13 +484,15 @@ export default function Operations({
               <tr>
                 <Th>Month</Th>
                 <Th align="right">Received</Th>
-                <Th align="right">Answered</Th>
+                <Th align="right">Alerts</Th>
+                <Th align="right">RDR</Th>
+                <Th align="right">Missed</Th>
                 <Th align="right">Decided</Th>
                 <Th align="right">Pending</Th>
-                <Th align="right">Refunded</Th>
-                <Th align="right">Missed</Th>
+                <Th align="right">Late</Th>
                 <Th align="right">Coverage</Th>
                 <Th align="right">Gross</Th>
+                <Th align="right">Defended</Th>
                 <Th align="right">Hard</Th>
               </tr>
             </thead>
@@ -477,15 +515,34 @@ export default function Operations({
                       </Link>
                     </td>
                     <Num>{m.total}</Num>
-                    <Num>{m.answered}</Num>
+                    <td className="px-4 py-3 text-right text-sm text-slate-300">
+                      {m.alertsActioned + m.alertsMissed}
+                      {m.deflectionFees > 0 ? (
+                        <div className="text-[10px] text-slate-500">
+                          {eur(m.deflectionFees)} fees
+                        </div>
+                      ) : null}
+                    </td>
+                    <Num className={m.rdr > 0 ? "text-goldbright" : "text-slate-600"}>
+                      {m.rdr}
+                    </Num>
+                    <Num
+                      className={
+                        m.alertsMissed > 0 ? "text-danger" : "text-slate-600"
+                      }
+                    >
+                      {m.alertsMissed}
+                    </Num>
                     <Num>{m.decided}</Num>
                     <Num className="text-slate-400">{m.pending}</Num>
-                    <Num className="text-goldbright">{m.refunded}</Num>
-                    <Num className={m.missed > 0 ? "text-danger" : "text-slate-400"}>
-                      {m.missed}
+                    <Num className={m.late > 0 ? "text-danger" : "text-slate-400"}>
+                      {m.late}
                     </Num>
                     <Num className="text-gold">
                       <Pct value={m.coverage} />
+                    </Num>
+                    <Num className="text-slate-400">
+                      <Pct value={m.rate.processorWinRate} />
                     </Num>
                     <td className="px-4 py-3 text-right font-head text-xl font-semibold text-success">
                       <Pct value={m.rate.winRate} />
@@ -503,9 +560,13 @@ export default function Operations({
           A month&apos;s row is the disputes <em>received</em> that month,
           followed wherever they land — so a recent month stays mostly Pending
           and its rate keeps moving until the cases decide. Decided = Won + Lost
-          (the win-rate denominator). Missed = submitted after the deadline, or
-          overdue and never submitted — every one of these is a same-day RED
-          under the KPI Standard. Coverage = answered ÷ received.
+          (the win-rate denominator). Alerts = early alerts received, with what
+          they cost; <span className="text-slate-400">Missed</span> = alerts
+          whose window expired, so the dispute became a chargeback and was fought
+          with the fee already paid. <span className="text-slate-400">Late</span>{" "}
+          = submitted after the deadline, or overdue and never submitted — every
+          one of these is a same-day RED under the KPI Standard. Coverage =
+          answered ÷ received.
         </FootNote>
       </Panel>
     </div>

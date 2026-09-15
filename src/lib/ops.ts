@@ -8,7 +8,13 @@
 // starts disagreeing with the Win Rate Tracker.
 
 import type { DisputeCase, Outcome } from "./types";
-import { bucketOf, computeWinRate, inWindow, type WinRateResult } from "./winrate";
+import {
+  DEFLECTED_OUTCOME,
+  bucketOf,
+  computeWinRate,
+  inWindow,
+  type WinRateResult,
+} from "./winrate";
 
 // ----- date helpers -------------------------------------------------------
 
@@ -281,19 +287,30 @@ export interface CohortRow {
   decided: number; //  won + lost (the win-rate denominator)
   total: number;
   answered: number; // submitted to the processor
-  missed: number; //   submitted late, or overdue and never submitted
+  late: number; //     submitted late, or overdue and never submitted
   coverage: number | null; // answered ÷ total
+
+  // Pre-chargeback deflection (card networks only — never PayPal).
+  rdr: number; //             RDR auto-refunds
+  alertsActioned: number; //  early alerts refunded inside the window
+  alertsMissed: number; //    alerts that expired → fought as chargebacks
+  deflected: number; //       rdr + alertsActioned, all EXCLUDED from the rate
+  deflectionFees: number; //  EUR paid for alerts + RDR, missed ones included
+  deflectedValue: number; //  EUR refunded away through deflection
+
   rate: WinRateResult;
 }
 
 export function rollup(cases: DisputeCase[], ref: Date): CohortRow {
   const rate = computeWinRate(cases);
   const answered = cases.filter((c) => c.submittedAt).length;
-  const missed = cases.filter(
+  const late = cases.filter(
     (c) =>
       isOverdue(c, ref) ||
       (c.submittedAt && c.deadline && new Date(c.submittedAt) > new Date(c.deadline)),
   ).length;
+
+  const deflections = cases.filter((c) => c.deflection);
 
   return {
     won: rate.wins,
@@ -306,8 +323,20 @@ export function rollup(cases: DisputeCase[], ref: Date): CohortRow {
     decided: rate.decided,
     total: cases.length,
     answered,
-    missed,
+    late,
     coverage: cases.length === 0 ? null : (answered / cases.length) * 100,
+
+    rdr: deflections.filter((c) => c.deflection!.channel === "RDR").length,
+    alertsActioned: deflections.filter(
+      (c) => c.deflection!.channel === "Alert" && c.deflection!.actioned,
+    ).length,
+    alertsMissed: deflections.filter((c) => !c.deflection!.actioned).length,
+    deflected: rate.deflected,
+    deflectionFees: deflections.reduce((sum, c) => sum + c.deflection!.fee, 0),
+    deflectedValue: cases
+      .filter((c) => c.outcome === DEFLECTED_OUTCOME)
+      .reduce((sum, c) => sum + c.amount, 0),
+
     rate,
   };
 }

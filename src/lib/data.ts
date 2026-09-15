@@ -7,6 +7,8 @@
 
 import type {
   CaseType,
+  Deflection,
+  DeflectionChannel,
   DisputeCase,
   DisputeLevel,
   InrEvidence,
@@ -15,6 +17,7 @@ import type {
   UnauthorizedEvidence,
 } from "./types";
 import type { ProcessorRecord } from "./reconcile";
+import { bucketOf } from "./winrate";
 
 // tiny deterministic LCG so the dataset is stable across renders
 function lcg(seed: number) {
@@ -42,6 +45,8 @@ const EXCLUDED_OUTCOMES: Outcome[] = [
   "Refund - genuine cancellation",
   "Refunded - returned merchandise",
 ];
+const DEFLECTED: Outcome = "Deflected - auto-refund";
+const RDR_RULES = ["RDR-LOW-VALUE", "RDR-INR", "RDR-DIGITAL"];
 const CASE_TYPES: CaseType[] = ["INAD", "INR", "CNP", "Unauthorized"];
 
 function iso(now: Date, daysAgo: number, hour = 10): string {
@@ -59,6 +64,14 @@ interface Spec {
   excluded: number;
   outOfWindow: number; // decided but aged past the window
   maxWindowDays: number;
+  // Pre-chargeback deflection. RDR and CDRN alerts are card-network programmes,
+  // so they fire on Whop and Shopify Payments — never on PayPal, whose disputes
+  // run through PayPal's own system. Deflected cases are EXCLUDED outcomes, so
+  // adding them leaves every win-rate denominator exactly where it was.
+  rdr: number; //        RDR auto-refunds inside the window
+  alerts: number; //     early alerts actioned in time, inside the window
+  rdrAged: number; //    deflections aged past the window (populate older months)
+  alertsMissed: number; // alerts that expired — attached to cases already fought
 }
 
 export function buildCases(now: Date): DisputeCase[] {
@@ -73,14 +86,19 @@ export function buildCases(now: Date): DisputeCase[] {
     store: string,
     outcome: Outcome,
     decisionDaysAgo: number | null,
-    opts: { submitted?: boolean; deadlineDaysAhead?: number | null } = {},
+    opts: {
+      submitted?: boolean;
+      deadlineDaysAhead?: number | null;
+      deflect?: DeflectionChannel;
+    } = {},
   ) => {
     n++;
     const caseType = pick(CASE_TYPES);
     const level: DisputeLevel =
       outcome === "Open" ? (rand() > 0.5 ? "Inquiry" : "Claim") : "Claim";
-    const submitted =
-      opts.submitted !== undefined
+    const submitted = opts.deflect
+      ? false // never worked, so never submitted
+      : opts.submitted !== undefined
         ? opts.submitted
         : outcome !== "Open"
           ? true
@@ -106,6 +124,22 @@ export function buildCases(now: Date): DisputeCase[] {
     // part of the live book is always still awaiting an agent.
     const owner = pick(AGENTS);
     const agent = outcome === "Open" && rand() < 0.35 ? "" : owner;
+
+    // A deflected dispute is resolved by the network before anyone works it, so
+    // it carries no agent, no submission and no deadline — only the fee.
+    const deflection: Deflection | undefined = opts.deflect
+      ? {
+          channel: opts.deflect,
+          alertedAt: iso(now, receivedDaysAgo, 7),
+          refundedAt:
+            decisionDaysAgo != null ? iso(now, decisionDaysAgo) : undefined,
+          fee:
+            opts.deflect === "RDR" ? 30 : 18 + Math.floor(rand() * 22),
+          ruleId:
+            opts.deflect === "RDR" ? RDR_RULES[n % RDR_RULES.length] : undefined,
+          actioned: true,
+        }
+      : undefined;
 
     // INR cases carry proof-of-delivery evidence, with deliberate gaps so the
     // phase-3 generator has both complete and incomplete cases to work from.
@@ -173,7 +207,7 @@ export function buildCases(now: Date): DisputeCase[] {
       submittedAt: submitted ? iso(now, submittedDaysAgo, 9 + (n % 8)) : null,
       decisionAt: decisionDaysAgo != null ? iso(now, decisionDaysAgo) : null,
       store,
-      agent,
+      agent: opts.deflect ? "" : agent,
       processor,
       outcome,
       amount: 30 + Math.floor(rand() * 170),
@@ -185,6 +219,7 @@ export function buildCases(now: Date): DisputeCase[] {
           ? null
           : iso(now, -opts.deadlineDaysAhead, 17),
       orderDate: iso(now, orderDaysAgo),
+      deflection,
       evidence,
       unauthEvidence,
     });
@@ -199,6 +234,10 @@ export function buildCases(now: Date): DisputeCase[] {
       excluded: 26,
       outOfWindow: 44,
       maxWindowDays: 29,
+      rdr: 0, //  PayPal disputes never touch the card-network programmes
+      alerts: 0,
+      rdrAged: 0,
+      alertsMissed: 0,
     },
     {
       processor: "Whop",
@@ -208,6 +247,10 @@ export function buildCases(now: Date): DisputeCase[] {
       excluded: 8,
       outOfWindow: 10,
       maxWindowDays: 58,
+      rdr: 9,
+      alerts: 6,
+      rdrAged: 7,
+      alertsMissed: 3,
     },
     {
       processor: "Shopify",
@@ -217,6 +260,10 @@ export function buildCases(now: Date): DisputeCase[] {
       excluded: 4,
       outOfWindow: 5,
       maxWindowDays: 58,
+      rdr: 4,
+      alerts: 3,
+      rdrAged: 3,
+      alertsMissed: 2,
     },
   ];
 
@@ -247,6 +294,58 @@ export function buildCases(now: Date): DisputeCase[] {
         i % 2 === 0 ? "Won" : "Lost",
         spec.maxWindowDays + 6 + (i % 40),
       );
+
+    // Deflections. These are EXCLUDED outcomes, so they add volume and cost
+    // without touching a single win-rate denominator.
+    for (let i = 0; i < spec.rdr; i++)
+      push(spec.processor, pick(spec.stores), DEFLECTED, 1 + (i % spec.maxWindowDays), {
+        deflect: "RDR",
+      });
+    for (let i = 0; i < spec.alerts; i++)
+      push(spec.processor, pick(spec.stores), DEFLECTED, 1 + (i % spec.maxWindowDays), {
+        deflect: "Alert",
+      });
+    for (let i = 0; i < spec.rdrAged; i++)
+      push(
+        spec.processor,
+        pick(spec.stores),
+        DEFLECTED,
+        spec.maxWindowDays + 4 + (i % 45),
+        { deflect: i % 3 === 0 ? "Alert" : "RDR" },
+      );
+  }
+
+  // Missed alerts. The window expired, the dispute became a real chargeback and
+  // was fought like any other — so these attach to cases that ALREADY exist
+  // rather than adding new ones, which is what keeps every outcome count (and
+  // therefore every win rate) identical to what it was before RDR was tracked.
+  // The fee was charged anyway; that is the whole cost of missing one.
+  for (const spec of specs) {
+    let remaining = spec.alertsMissed;
+    if (remaining === 0) continue;
+    const candidates = cases.filter(
+      (c) =>
+        c.processor === spec.processor &&
+        !c.deflection &&
+        c.decisionAt != null &&
+        (bucketOf(c.outcome) === "Win" || bucketOf(c.outcome) === "Loss"),
+    );
+    // Stride across the whole candidate list rather than walking from the
+    // front — the generator emits wins before losses, so taking the first few
+    // would make every missed alert look like a case the team went on to win.
+    const stride = Math.max(1, Math.floor(candidates.length / remaining));
+    for (let i = 0; i < candidates.length && remaining > 0; i += stride) {
+      const c = candidates[i];
+      const alerted = new Date(c.receivedAt);
+      alerted.setDate(alerted.getDate() - 2);
+      c.deflection = {
+        channel: "Alert",
+        alertedAt: alerted.toISOString(),
+        fee: 18 + Math.floor(rand() * 22),
+        actioned: false, // window expired → it became a chargeback
+      };
+      remaining--;
+    }
   }
 
   return cases;
@@ -270,6 +369,10 @@ export function buildProcessorTruth(cases: DisputeCase[]): ProcessorRecord[] {
     // Only decided, non-excluded cases have a processor decision to confirm.
     if (!c.decisionAt) continue;
     if (EXCLUDED_OUTCOMES.includes(c.outcome)) continue;
+    // Deflections are the network's own automatic refunds — there is no agent
+    // assertion to confirm and nothing for an agent to have logged, so they stay
+    // out of the reconciliation feed rather than reading as a coverage gap.
+    if (c.outcome === DEFLECTED) continue;
 
     const roll = rand();
     if (roll < 0.04) continue; // phantom: no processor record at all
