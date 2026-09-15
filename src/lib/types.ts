@@ -70,6 +70,8 @@ export interface DisputeCase {
   id: string;
   customerEmail: string; //   A — identifier across all stores
   caseRef: string; //         B
+  receivedAt: string; //      when the dispute notification landed — anchors the
+  //                          monthly cohort and the "received today" counters
   submittedAt: string | null; // C — ISO datetime (full timestamp → cases/hour)
   decisionAt: string | null; //  D — ISO date; anchors the win-rate window
   store: string; //           E

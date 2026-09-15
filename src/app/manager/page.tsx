@@ -1,137 +1,513 @@
+import Link from "next/link";
+
 import { getCases, now } from "@/lib/data";
-import { managerRollup, performanceStrip, pipeline } from "@/lib/kpi";
-import { PageTitle, Pct, StatCard, Section, TargetBadge } from "@/components/ui";
+import {
+  byMonth,
+  byStore,
+  eur,
+  glance,
+  headline,
+  monthLabel,
+  monthParam,
+  parseMonth,
+  priorityAlerts,
+  receivedIn,
+  rollingWindowRate,
+  rollup,
+  shiftMonth,
+  dueWithin,
+} from "@/lib/ops";
+import { managerRollup } from "@/lib/kpi";
+import { targetFor } from "@/lib/winrate";
+import type { Processor } from "@/lib/types";
+import {
+  AlertRow,
+  Chip,
+  FootNote,
+  GlanceStat,
+  HeroCard,
+  MetricTile,
+  Panel,
+  Pct,
+  TargetBadge,
+} from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+
+function MonthNav({ month, current }: { month: Date; current: Date }) {
+  const prev = shiftMonth(month, -1);
+  const next = shiftMonth(month, 1);
+  const atLatest =
+    month.getFullYear() === current.getFullYear() &&
+    month.getMonth() === current.getMonth();
+  const btn =
+    "flex h-9 w-9 items-center justify-center rounded-md border border-line bg-panel text-slate-300 transition hover:border-gold/50 hover:text-gold";
+
+  return (
+    <div className="flex items-center gap-2">
+      <Link href={`/manager?m=${monthParam(prev)}`} className={btn} aria-label="Previous month">
+        ‹
+      </Link>
+      <div className="rounded-md border border-line bg-panel px-4 py-2 text-sm text-ice">
+        {monthLabel(month)}
+      </div>
+      {atLatest ? (
+        <span className={`${btn} cursor-not-allowed opacity-40`} aria-hidden>
+          ›
+        </span>
+      ) : (
+        <Link href={`/manager?m=${monthParam(next)}`} className={btn} aria-label="Next month">
+          ›
+        </Link>
+      )}
+    </div>
+  );
+}
 
 function PipelineStage({
   label,
   value,
-  accent,
+  tone,
 }: {
   label: string;
   value: number;
-  accent?: "won" | "lost";
+  tone?: "won" | "lost" | "warn";
 }) {
   const color =
-    accent === "won"
+    tone === "won"
       ? "text-success"
-      : accent === "lost"
+      : tone === "lost"
         ? "text-danger"
-        : "text-ice";
+        : tone === "warn"
+          ? "text-goldbright"
+          : "text-ice";
   return (
-    <div className="flex-1 rounded-lg border border-line bg-panel px-3 py-3 text-center">
-      <div className={`font-head text-xl font-semibold ${color}`}>{value}</div>
-      <div className="mt-0.5 text-[11px] uppercase tracking-wide text-slate-400">
-        {label}
+    <div>
+      <div className="text-[11px] text-slate-400">{label}</div>
+      <div className={`mt-1 font-head text-2xl font-semibold ${color}`}>
+        {value}
       </div>
     </div>
   );
 }
 
-export default function Operations() {
+function Th({
+  children,
+  align = "left",
+}: {
+  children: React.ReactNode;
+  align?: "left" | "right";
+}) {
+  return (
+    <th
+      className={`px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 ${
+        align === "right" ? "text-right" : "text-left"
+      }`}
+    >
+      {children}
+    </th>
+  );
+}
+
+function Num({
+  children,
+  className = "text-slate-300",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return <td className={`px-4 py-3 text-right text-sm ${className}`}>{children}</td>;
+}
+
+export default function Operations({
+  searchParams,
+}: {
+  searchParams?: { m?: string };
+}) {
   const cases = getCases();
   const ref = now();
-  const strip = performanceStrip(cases, ref);
-  const pipe = pipeline(cases);
-  const rollup = managerRollup(cases, ref);
+  const month = parseMonth(searchParams?.m, ref);
+  const currentMonth = new Date(ref.getFullYear(), ref.getMonth(), 1);
+
+  const g = glance(cases, ref);
+  const head = headline(cases, ref);
+  const alerts = priorityAlerts(cases, ref);
+
+  const cohort = receivedIn(cases, month);
+  const cohortRollup = rollup(cohort, ref);
+  const cohortAtRisk = cohort
+    .filter((c) => c.outcome === "Open")
+    .reduce((sum, c) => sum + c.amount, 0);
+  const dueIn48h = cases.filter((c) => dueWithin(c, ref, 48)).length;
+  const rolling = rollingWindowRate(cases, ref);
+
+  const processors = managerRollup(cases, ref);
+  const stores = byStore(cohort, ref);
+  const months = byMonth(cases, ref);
 
   return (
-    <div>
-      <PageTitle
-        title="Operations"
-        subtitle="Source of truth for the dispute pipeline. Metrics recompute daily from case rows."
-      />
+    <div className="space-y-6">
+      {/* ---------- header ---------- */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="text-[11px] uppercase tracking-[0.2em] text-slate-500">
+            {monthLabel(month)}
+          </div>
+          <h1 className="mt-1 font-head text-4xl font-semibold text-ice">
+            Operations
+          </h1>
+        </div>
+        <MonthNav month={month} current={currentMonth} />
+      </div>
 
-      <Section title="Performance">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <StatCard
-            label="Win rate (incl. refunds)"
-            value={<Pct value={strip.winRate} />}
-            tone={strip.winRate != null && strip.winRate >= 60 ? "good" : "warn"}
+      {/* ---------- today at a glance ---------- */}
+      <div className="rounded-lg border border-line bg-panel">
+        <div className="border-b border-line px-5 pb-2 pt-4 text-[10px] uppercase tracking-[0.2em] text-slate-500">
+          Today at a glance
+        </div>
+        <div className="grid grid-cols-2 divide-line sm:grid-cols-3 sm:divide-x lg:grid-cols-6">
+          <GlanceStat
+            label="Received today"
+            value={g.receivedToday}
+            sub="new disputes"
           />
-          <StatCard
-            label="Hard win rate"
-            value={<Pct value={strip.hardWinRate} />}
-            sub="excl. PayPal absorbed"
+          <GlanceStat
+            label="Due today"
+            value={g.dueToday}
+            sub="deadline today"
+            tone={g.dueToday > 0 ? "warn" : "default"}
           />
-          <StatCard
-            label="SLA (on-time subs)"
-            value={<Pct value={strip.slaRate} />}
-            tone={strip.slaRate === 100 ? "good" : "warn"}
+          <GlanceStat
+            label="Overdue"
+            value={g.overdue}
+            sub="past deadline"
+            tone={g.overdue > 0 ? "bad" : "good"}
           />
-          <StatCard
-            label="Avg response"
-            value={
-              strip.avgResponseHrs == null
-                ? "—"
-                : `${strip.avgResponseHrs.toFixed(0)}h`
-            }
+          <GlanceStat
+            label="Answered today"
+            value={g.answeredToday}
+            sub="submitted to processor"
+            tone="good"
           />
-          <StatCard
-            label="Due in 48h"
-            value={strip.dueIn48h}
-            tone={strip.dueIn48h > 0 ? "warn" : "good"}
+          <GlanceStat
+            label="Unassigned"
+            value={g.unassigned}
+            sub="awaiting agent"
+            tone={g.unassigned > 0 ? "bad" : "good"}
+          />
+          <GlanceStat
+            label="Warnings"
+            value={g.evidenceGaps}
+            sub={`${g.protectedOpen} open · INR / Unauthorized`}
+            tone={g.evidenceGaps > 0 ? "warn" : "good"}
           />
         </div>
-        <p className="mt-2 text-xs text-slate-500">
-          These read real numbers now that outcomes are captured on cases — the
-          strip is no longer stuck at 0.
-        </p>
-      </Section>
+      </div>
 
-      <Section title="Pipeline">
-        <div className="flex flex-wrap gap-2">
-          <PipelineStage label="Received" value={pipe.received} />
-          <PipelineStage label="Unassigned" value={pipe.unassigned} />
-          <PipelineStage label="In work" value={pipe.inWork} />
-          <PipelineStage label="Submitted" value={pipe.submitted} />
-          <PipelineStage label="Won" value={pipe.won} accent="won" />
-          <PipelineStage label="Lost" value={pipe.lost} accent="lost" />
+      {/* ---------- headline cards ---------- */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <HeroCard
+          label="Open disputes"
+          value={head.openDisputes}
+          sub={`${head.dueToday} due today`}
+          trend={head.trend.open}
+        />
+        <HeroCard
+          label="Overdue"
+          value={head.overdue}
+          sub="past deadline"
+          tone={head.overdue > 0 ? "bad" : "good"}
+          trend={head.trend.overdue}
+        />
+        <HeroCard
+          label="Unassigned"
+          value={head.unassigned}
+          sub="awaiting agent"
+          tone={head.unassigned > 0 ? "warn" : "good"}
+          trend={head.trend.unassigned}
+        />
+        <HeroCard
+          label="At risk"
+          value={eur(head.atRisk)}
+          sub="claim exposure"
+          tone="good"
+          trend={head.trend.atRisk}
+        />
+      </div>
+
+      {/* ---------- alerts + operational health ---------- */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]">
+        <Panel title="Priority alerts" subtitle="Live signals">
+          <div className="space-y-2">
+            {alerts.map((a) => (
+              <AlertRow
+                key={a.id}
+                href={a.href}
+                title={a.title}
+                note={a.note}
+                level={a.level}
+              />
+            ))}
+          </div>
+        </Panel>
+
+        <Panel
+          title="Operational health"
+          subtitle={`Pipeline & response metrics · ${monthLabel(month)} intake`}
+        >
+          <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500">
+            Pipeline
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-4 sm:grid-cols-6">
+            <PipelineStage label="Received" value={cohortRollup.total} />
+            <PipelineStage
+              label="Unassigned"
+              value={cohortRollup.unassigned}
+              tone={cohortRollup.unassigned > 0 ? "warn" : undefined}
+            />
+            <PipelineStage label="In work" value={cohortRollup.inWork} />
+            <PipelineStage label="Submitted" value={cohortRollup.answered} />
+            <PipelineStage label="Won" value={cohortRollup.won} tone="won" />
+            <PipelineStage label="Lost" value={cohortRollup.lost} tone="lost" />
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 divide-line rounded-md border border-line bg-panel2 sm:grid-cols-4 sm:divide-x">
+            <MetricTile
+              label="Win rate · gross"
+              value={<Pct value={cohortRollup.rate.winRate} />}
+              sub={`hard ${
+                cohortRollup.rate.hardWinRate == null
+                  ? "—"
+                  : `${cohortRollup.rate.hardWinRate.toFixed(1)}%`
+              } · ${cohortRollup.won}W / ${cohortRollup.decided}`}
+              tone="good"
+            />
+            <MetricTile
+              label="Due in 48h"
+              value={dueIn48h}
+              sub="upcoming"
+              tone={dueIn48h > 0 ? "warn" : "good"}
+            />
+            <MetricTile
+              label="Overdue"
+              value={g.overdue}
+              sub="past deadline"
+              tone={g.overdue > 0 ? "bad" : "good"}
+            />
+            <MetricTile
+              label="At risk"
+              value={eur(cohortAtRisk)}
+              sub="claim exposure"
+              tone="good"
+            />
+          </div>
+
+          <FootNote>
+            This panel follows one month&apos;s intake, not the rolling window —
+            so it will not match the locked KPI below, and is not a substitute
+            for it.
+          </FootNote>
+        </Panel>
+      </div>
+
+      {/* ---------- the locked KPI ---------- */}
+      <Panel
+        title="Win rate — rolling window"
+        subtitle="The locked KPI: anchored on decision date, recalculated daily · PayPal 30 days, Whop &amp; Shopify 60 days"
+        right={<Chip>Locked definition</Chip>}
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          {processors.map((p) => (
+            <div
+              key={p.processor}
+              className="rounded-md border border-line bg-panel2 px-4 py-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-ice">{p.processor}</span>
+                <TargetBadge value={p.result.winRate} target={p.target} />
+              </div>
+              <div className="mt-2 font-head text-3xl font-semibold text-gold">
+                <Pct value={p.result.winRate} />
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500">
+                hard <Pct value={p.result.hardWinRate} /> · {p.result.wins} of{" "}
+                {p.result.decided} decided
+              </div>
+            </div>
+          ))}
         </div>
-      </Section>
+        <FootNote>
+          Blended across processors: <span className="text-gold">
+            <Pct value={rolling.winRate} />
+          </span>{" "}
+          gross ·{" "}
+          <span className="text-slate-300">
+            <Pct value={rolling.hardWinRate} />
+          </span>{" "}
+          hard, on {rolling.decided} decided cases. Below target for four
+          consecutive weeks is the formal RED trigger.
+        </FootNote>
+      </Panel>
 
-      <Section title="Win rate by processor (rolling window)">
-        <div className="overflow-hidden rounded-lg border border-line">
-          <table className="w-full text-sm">
-            <thead className="bg-panel2 text-left text-xs uppercase tracking-wide text-slate-400">
+      {/* ---------- win rate by store ---------- */}
+      <Panel
+        title="Win rate by store"
+        subtitle={`Gross win rate is the locked definition (settlements count as wins); hard win rate shown for reference · ${monthLabel(
+          month,
+        )} intake`}
+        right={<Chip>Decided-to-date</Chip>}
+      >
+        {stores.length === 0 ? (
+          <p className="py-6 text-center text-sm text-slate-500">
+            No disputes received in {monthLabel(month)}.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="border-b border-line">
+                <tr>
+                  <Th>Store</Th>
+                  <Th align="right">Won</Th>
+                  <Th align="right">Lost</Th>
+                  <Th align="right">Settled</Th>
+                  <Th align="right">Refunded</Th>
+                  <Th align="right">Pending</Th>
+                  <Th align="right">Gross</Th>
+                  <Th align="right">Hard</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {stores.map((s) => {
+                  const target = targetFor(s.processor as Processor);
+                  const onTarget =
+                    s.rate.winRate != null && s.rate.winRate >= target;
+                  return (
+                    <tr
+                      key={s.store}
+                      className="border-b border-line/60 last:border-0 hover:bg-panel2/60"
+                    >
+                      <td className="px-4 py-3 text-sm text-ice">
+                        {s.store}
+                        <span className="ml-2 text-[10px] uppercase tracking-wide text-slate-500">
+                          {s.processor}
+                        </span>
+                      </td>
+                      <Num className="text-success">{s.won}</Num>
+                      <Num>{s.lost}</Num>
+                      <Num className="text-gold">{s.settled}</Num>
+                      <Num className="text-goldbright">{s.refunded}</Num>
+                      <Num>{s.pending}</Num>
+                      <td
+                        className={`px-4 py-3 text-right font-head text-xl font-semibold ${
+                          s.rate.winRate == null
+                            ? "text-slate-500"
+                            : onTarget
+                              ? "text-success"
+                              : "text-danger"
+                        }`}
+                      >
+                        <Pct value={s.rate.winRate} />
+                        <div className="text-[10px] font-body font-normal uppercase tracking-wide text-slate-500">
+                          ≥{target}% target
+                        </div>
+                      </td>
+                      <Num className="text-slate-400">
+                        <Pct value={s.rate.hardWinRate} />
+                      </Num>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <FootNote>
+          <span className="text-slate-400">Gross</span> = (Won + Cancelled +
+          Offer accepted + Refunded–customer retracted) ÷ (those + Lost + Full
+          refund–gave up) — the locked win-rate definition; settlements count as
+          wins because settling is the strategy.{" "}
+          <span className="text-slate-400">Settled</span> is the slice of those
+          wins that came from the offer ladder rather than a clean win.{" "}
+          <span className="text-slate-400">Refunded</span> = genuine
+          cancellations and returned merchandise — EXCLUDED from the win rate
+          entirely, but still money out.{" "}
+          <span className="text-slate-400">Hard</span> = Won ÷ (Won + Lost), the
+          combat rate — coaching stat only, never shown without gross beside it.
+        </FootNote>
+      </Panel>
+
+      {/* ---------- win rate by intake month ---------- */}
+      <Panel
+        title="Win rate — by intake month"
+        subtitle="Each month's disputes followed through to their outcome · click a month to load it above"
+        right={<Chip>Intake cohort</Chip>}
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="border-b border-line">
               <tr>
-                <th className="px-4 py-2">Processor</th>
-                <th className="px-4 py-2">Window</th>
-                <th className="px-4 py-2">Win rate</th>
-                <th className="px-4 py-2">Hard</th>
-                <th className="px-4 py-2">Decided</th>
-                <th className="px-4 py-2">Target</th>
+                <Th>Month</Th>
+                <Th align="right">Received</Th>
+                <Th align="right">Answered</Th>
+                <Th align="right">Decided</Th>
+                <Th align="right">Pending</Th>
+                <Th align="right">Refunded</Th>
+                <Th align="right">Missed</Th>
+                <Th align="right">Coverage</Th>
+                <Th align="right">Gross</Th>
+                <Th align="right">Hard</Th>
               </tr>
             </thead>
             <tbody>
-              {rollup.map((row) => (
-                <tr key={row.processor} className="border-t border-line">
-                  <td className="px-4 py-2 text-ice">{row.processor}</td>
-                  <td className="px-4 py-2 text-slate-400">
-                    {row.processor === "PayPal" ? "30 days" : "60 days"}
-                  </td>
-                  <td className="px-4 py-2 text-gold">
-                    <Pct value={row.result.winRate} />
-                  </td>
-                  <td className="px-4 py-2 text-slate-300">
-                    <Pct value={row.result.hardWinRate} />
-                  </td>
-                  <td className="px-4 py-2 text-slate-300">
-                    {row.result.wins} / {row.result.decided}
-                  </td>
-                  <td className="px-4 py-2">
-                    <TargetBadge
-                      value={row.result.winRate}
-                      target={row.target}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {months.map((m) => {
+                const selected = m.param === monthParam(month);
+                return (
+                  <tr
+                    key={m.param}
+                    className={`border-b border-line/60 last:border-0 ${
+                      selected ? "bg-panel2/70" : "hover:bg-panel2/40"
+                    }`}
+                  >
+                    <td className="px-4 py-3 text-sm">
+                      <Link
+                        href={`/manager?m=${m.param}`}
+                        className="text-ice hover:text-gold"
+                      >
+                        {m.label}
+                      </Link>
+                    </td>
+                    <Num>{m.total}</Num>
+                    <Num>{m.answered}</Num>
+                    <Num>{m.decided}</Num>
+                    <Num className="text-slate-400">{m.pending}</Num>
+                    <Num className="text-goldbright">{m.refunded}</Num>
+                    <Num className={m.missed > 0 ? "text-danger" : "text-slate-400"}>
+                      {m.missed}
+                    </Num>
+                    <Num className="text-gold">
+                      <Pct value={m.coverage} />
+                    </Num>
+                    <td className="px-4 py-3 text-right font-head text-xl font-semibold text-success">
+                      <Pct value={m.rate.winRate} />
+                    </td>
+                    <Num className="text-slate-400">
+                      <Pct value={m.rate.hardWinRate} />
+                    </Num>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
-      </Section>
+        <FootNote>
+          A month&apos;s row is the disputes <em>received</em> that month,
+          followed wherever they land — so a recent month stays mostly Pending
+          and its rate keeps moving until the cases decide. Decided = Won + Lost
+          (the win-rate denominator). Missed = submitted after the deadline, or
+          overdue and never submitted — every one of these is a same-day RED
+          under the KPI Standard. Coverage = answered ÷ received.
+        </FootNote>
+      </Panel>
     </div>
   );
 }

@@ -124,3 +124,245 @@ export function Section({
     </section>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Operations dashboard pieces
+// ---------------------------------------------------------------------------
+
+export type Tone = "default" | "good" | "bad" | "warn";
+
+const TONE_TEXT: Record<Tone, string> = {
+  default: "text-gold",
+  good: "text-success",
+  bad: "text-danger",
+  warn: "text-goldbright",
+};
+
+const TONE_STROKE: Record<Tone, string> = {
+  default: "#B8A053",
+  good: "#2E9E5B",
+  bad: "#D24B4B",
+  warn: "#E0A030",
+};
+
+/** 14-day trend line under a headline number. Flat line when nothing moves. */
+export function Sparkline({
+  values,
+  tone = "default",
+}: {
+  values: number[];
+  tone?: Tone;
+}) {
+  if (values.length < 2) return null;
+  const max = Math.max(...values);
+  const min = Math.min(...values);
+  const span = max - min || 1;
+  const step = 100 / (values.length - 1);
+  const y = (v: number) => 22 - ((v - min) / span) * 18;
+  const line = values.map((v, i) => `${(i * step).toFixed(2)},${y(v).toFixed(2)}`);
+  const stroke = TONE_STROKE[tone];
+
+  return (
+    <svg
+      viewBox="0 0 100 24"
+      preserveAspectRatio="none"
+      className="mt-3 h-8 w-full"
+      aria-hidden
+    >
+      <polygon
+        points={`0,24 ${line.join(" ")} 100,24`}
+        fill={stroke}
+        fillOpacity={0.12}
+      />
+      <polyline
+        points={line.join(" ")}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={1.2}
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+}
+
+/** One of the big four cards across the top of Operations. */
+export function HeroCard({
+  label,
+  value,
+  sub,
+  tone = "default",
+  trend,
+}: {
+  label: string;
+  value: ReactNode;
+  sub: string;
+  tone?: Tone;
+  trend?: number[];
+}) {
+  return (
+    <div className="rounded-lg border border-line bg-panel px-5 py-4">
+      <div className="text-[11px] uppercase tracking-wide text-slate-400">
+        {label}
+      </div>
+      <div
+        className={`mt-2 font-head text-4xl font-semibold ${TONE_TEXT[tone]}`}
+      >
+        {value}
+      </div>
+      <div className="mt-1 text-xs text-slate-400">{sub}</div>
+      {trend ? <Sparkline values={trend} tone={tone} /> : null}
+    </div>
+  );
+}
+
+/** A single figure in the "Today at a glance" band. */
+export function GlanceStat({
+  label,
+  value,
+  sub,
+  tone = "default",
+}: {
+  label: string;
+  value: ReactNode;
+  sub: string;
+  tone?: Tone;
+}) {
+  return (
+    <div className="px-5 py-4">
+      <div className="text-[10px] uppercase tracking-wide text-slate-500">
+        {label}
+      </div>
+      <div
+        className={`mt-1 font-head text-2xl font-semibold ${TONE_TEXT[tone]}`}
+      >
+        {value}
+      </div>
+      <div className="mt-0.5 text-[11px] text-slate-500">{sub}</div>
+    </div>
+  );
+}
+
+/** Panel with a title/subtitle header — the container for the lower sections. */
+export function Panel({
+  title,
+  subtitle,
+  right,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-lg border border-line bg-panel px-5 py-4">
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <h2 className="font-head text-base font-semibold text-ice">{title}</h2>
+          {subtitle ? (
+            <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>
+          ) : null}
+        </div>
+        {right}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Chip({ children }: { children: ReactNode }) {
+  return (
+    <span className="rounded border border-line bg-panel2 px-2 py-1 text-[10px] uppercase tracking-wide text-slate-400">
+      {children}
+    </span>
+  );
+}
+
+/** One row in the Priority alerts list. */
+export function AlertRow({
+  href,
+  title,
+  note,
+  level,
+}: {
+  href: string;
+  title: string;
+  note: string;
+  level: "clear" | "watch" | "urgent";
+}) {
+  const dot =
+    level === "urgent"
+      ? "bg-danger"
+      : level === "watch"
+        ? "bg-success"
+        : "bg-slate-500";
+  const badge =
+    level === "urgent"
+      ? "bg-danger/20 text-danger"
+      : level === "watch"
+        ? "bg-panel2 text-slate-300"
+        : "bg-panel2 text-slate-500";
+  const rail =
+    level === "urgent"
+      ? "border-l-danger"
+      : level === "watch"
+        ? "border-l-success"
+        : "border-l-line";
+
+  return (
+    <Link
+      href={href}
+      className={`flex items-center justify-between gap-3 rounded-md border border-line border-l-2 ${rail} bg-panel2 px-4 py-3 transition hover:border-gold/40`}
+    >
+      <div className="flex items-start gap-3">
+        <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+        <div>
+          <div className="text-sm font-semibold text-ice">{title}</div>
+          <div className="text-[11px] text-slate-400">{note}</div>
+        </div>
+      </div>
+      <span
+        className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ${badge}`}
+      >
+        {level}
+      </span>
+    </Link>
+  );
+}
+
+/** Small metric inside the Operational health strip. */
+export function MetricTile({
+  label,
+  value,
+  sub,
+  tone = "default",
+}: {
+  label: string;
+  value: ReactNode;
+  sub?: string;
+  tone?: Tone;
+}) {
+  return (
+    <div className="px-4 py-3">
+      <div className="text-[10px] uppercase tracking-wide text-slate-500">
+        {label}
+      </div>
+      <div
+        className={`mt-1 font-head text-2xl font-semibold ${TONE_TEXT[tone]}`}
+      >
+        {value}
+      </div>
+      {sub ? (
+        <div className="mt-0.5 text-[11px] text-slate-500">{sub}</div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Footnote under a table — where the metric definitions live. */
+export function FootNote({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{children}</p>
+  );
+}

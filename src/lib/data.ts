@@ -85,10 +85,27 @@ export function buildCases(now: Date): DisputeCase[] {
         : outcome !== "Open"
           ? true
           : rand() > 0.4;
+    // Live cases landed inside the last fortnight; a decided case was notified
+    // a few days before the agent submitted it.
+    const liveReceivedDaysAgo = Math.floor(rand() * 10);
     const submittedDaysAgo =
-      decisionDaysAgo != null ? decisionDaysAgo + 1 + Math.floor(rand() * 3) : 2;
+      decisionDaysAgo != null
+        ? decisionDaysAgo + 1 + Math.floor(rand() * 3)
+        : Math.floor(rand() * (liveReceivedDaysAgo + 1)); // some land today
     const orderDaysAgo =
       (decisionDaysAgo ?? 5) + 10 + Math.floor(rand() * 20);
+    const receivedDaysAgo =
+      decisionDaysAgo != null
+        ? Math.min(
+            orderDaysAgo - 1,
+            submittedDaysAgo + 1 + Math.floor(rand() * 5),
+          )
+        : liveReceivedDaysAgo;
+
+    // A dispute arrives unowned and is assigned out of the encoding queue, so
+    // part of the live book is always still awaiting an agent.
+    const owner = pick(AGENTS);
+    const agent = outcome === "Open" && rand() < 0.35 ? "" : owner;
 
     // INR cases carry proof-of-delivery evidence, with deliberate gaps so the
     // phase-3 generator has both complete and incomplete cases to work from.
@@ -152,10 +169,11 @@ export function buildCases(now: Date): DisputeCase[] {
       id: `C${String(n).padStart(4, "0")}`,
       customerEmail: `buyer${n}@example.com`,
       caseRef: `${processor.slice(0, 2).toUpperCase()}-${1000 + n}`,
+      receivedAt: iso(now, receivedDaysAgo, 8),
       submittedAt: submitted ? iso(now, submittedDaysAgo, 9 + (n % 8)) : null,
       decisionAt: decisionDaysAgo != null ? iso(now, decisionDaysAgo) : null,
       store,
-      agent: pick(AGENTS),
+      agent,
       processor,
       outcome,
       amount: 30 + Math.floor(rand() * 170),
@@ -210,13 +228,15 @@ export function buildCases(now: Date): DisputeCase[] {
     for (let i = 0; i < spec.excluded; i++) {
       const oc = EXCLUDED_OUTCOMES[i % 3];
       // Open cases carry a live deadline so the queue/deadlines views populate.
+      // Submission is left to the per-case roll: some are still in work, some
+      // are already submitted and waiting on the processor's decision.
       push(
         spec.processor,
         pick(spec.stores),
         oc,
         oc === "Open" ? null : 1 + (i % spec.maxWindowDays),
         oc === "Open"
-          ? { submitted: false, deadlineDaysAhead: (i % 5) - 1 } // some due soon / overdue
+          ? { deadlineDaysAhead: (i % 5) - 1 } // some due soon / overdue
           : {},
       );
     }
